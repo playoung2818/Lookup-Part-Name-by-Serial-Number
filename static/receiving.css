@@ -61,6 +61,8 @@
 .rcv-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rcv-open { display: flex; }
 .rcv-open .form-control { width: 210px; }
+/* Draft table while saving: read-only (copy still works), shown greyed. */
+#template-table.grid-locked input { background: var(--t-surface-2, #f3f4f6); color: var(--t-muted, #6b7280); cursor: default; }
 .rcv-menu { position: relative; }
 .rcv-menu > summary { list-style: none; cursor: pointer; user-select: none; }
 .rcv-menu > summary::-webkit-details-marker { display: none; }
