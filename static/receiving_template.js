@@ -29,9 +29,15 @@
         if (!result.workspace) throw Error('The server did not confirm the saved workspace. Reload to check its status before retrying.');
         return result.workspace;
     };
+    // Lock = read-only, not disabled: locked cells can still be selected and copied (Ctrl+C).
+    const table = document.getElementById('template-table');
+    const lock = locked => {
+        inputs.forEach(input => { input.readOnly = locked; });
+        table.classList.toggle('grid-locked', locked);
+    };
     inputs.forEach(input => input.addEventListener('input', () => { dirty = true; }));
     ReceivingGrid.attach({
-        table: document.getElementById('template-table'),
+        table,
         getRows: () => [...document.querySelectorAll('#template-table tbody tr')].map(tr => [...tr.cells].slice(1)),
         validate: ReceivingGrid.validateValue,
         onMessage: (text, error = false) => {
@@ -46,7 +52,7 @@
             inputs.find(input => !input.checkValidity()).reportValidity(); return;
         }
         busy = true; buttons.forEach(button => { button.disabled = true; });
-        inputs.forEach(input => { input.disabled = true; });
+        lock(true);
         try {
             if (!pendingCommit) {
                 const rows = [...document.querySelectorAll('#template-table tbody tr')].map(tr => {
@@ -67,7 +73,7 @@
         } finally {
             busy = false;
             buttons.forEach(button => { button.disabled = pendingCommit && button.id !== 'commit-template'; });
-            inputs.forEach(input => { input.disabled = pendingCommit; });
+            lock(pendingCommit);
         }
     };
     document.getElementById('save-template-draft').addEventListener('click', () => save(false));
