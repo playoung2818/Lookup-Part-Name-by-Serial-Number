@@ -1,6 +1,6 @@
 # Neousys Warehouse Operations App
 
-Toolbox for warehouse daily operation
+**Toolbox for warehouse daily operation** 
 
 ![Demo: serial search, scanning serials into a receiving invoice, and the borrow log](Animation.gif)
 
