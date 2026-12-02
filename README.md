@@ -1,7 +1,6 @@
 # Neousys Warehouse Operations App
 
-Flask web app for the NTA warehouse, backed by the existing PostgreSQL database
-(`receiving_log`, `wo_details`, `outgoing_records`, `warehouse_borrow_log`, ...).
+Toolbox for warehouse daily operation
 
 ![Demo: serial search, scanning serials into a receiving invoice, and the borrow log](Animation.gif)
 
