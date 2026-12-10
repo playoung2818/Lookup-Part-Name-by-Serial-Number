@@ -10,3 +10,10 @@
 .inventory-table { max-height:60vh; }
 .inventory-table thead th { position:sticky; top:0; z-index:2; }
 @media(max-width:600px) { .inventory-metrics { grid-template-columns:1fr; } .inventory-input-wrap { max-width:none; flex-basis:100%; } }
+.col-picked-wip { font-weight:700; }
+.inventory-table td.qb-partial { background:#fff3a3; }
+.col-toggle { border:0; background:none; padding:0; font:inherit; font-weight:inherit; color:inherit; cursor:pointer; white-space:nowrap; }
+.col-toggle-icon::before { content:"\25BE "; }
+.ordered-collapsed .col-toggle-icon::before { content:"\25B8"; }
+.ordered-collapsed .col-ordered .col-label, .ordered-collapsed .col-ordered .col-value { display:none; }
+.ordered-collapsed .col-ordered { width:1%; padding-left:4px; padding-right:4px; }

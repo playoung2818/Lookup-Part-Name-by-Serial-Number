@@ -1,0 +1,55 @@
+/* Outgoing Form Map (templates/outgoing_map.html). Theme variables come from app_themes.css. */
+.om-page { max-width: 1900px; }
+.om-card { background: var(--t-surface, #fff); color: var(--t-ink, #1b2430); border: 1px solid var(--t-rule, #d5dde6);
+           border-radius: var(--t-radius, 8px); padding: 18px 22px; margin-bottom: 16px; }
+.om-h2 { font-size: 1.1rem; font-weight: 700; margin: 0 0 10px; }
+.om-h2 small { font-weight: 400; color: var(--t-muted, #5a6878); }
+.om-upload-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.om-upload-row input { flex: 1 1 360px; max-width: 640px; }
+.om-file { color: var(--t-muted, #5a6878); margin-bottom: 12px; overflow-wrap: anywhere; }
+.om-stats { display: flex; gap: 12px; flex-wrap: wrap; }
+.om-stat { display: flex; flex-direction: column; min-width: 170px; padding: 10px 16px; border: 1px solid var(--t-rule, #d5dde6);
+           border-radius: var(--t-radius-control, 6px); text-decoration: none; color: inherit !important; background: var(--t-surface-2, #f3f5f8); }
+.om-stat strong { font-size: 1.6rem; line-height: 1.2; }
+.om-stat span { font-size: .85rem; color: var(--t-muted, #5a6878); }
+.om-stat-new { border-color: var(--t-ok, #2f7d4f); background: var(--t-ok-soft, #e3f3e8); }
+.om-stat-changed { border-color: var(--t-warn, #9a5b00); background: var(--t-warn-soft, #fff1d6); }
+.om-section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.om-legend { font-size: .85rem; color: var(--t-muted, #5a6878); }
+.om-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.om-toolbar input[type="search"] { flex: 1 1 260px; max-width: 420px; }
+.om-toolbar select { width: auto; }
+.om-toolbar #om-push { margin-left: auto; }
+.om-status { min-height: 1.5em; margin-bottom: 6px; font-weight: 600; }
+.om-status-ok { color: var(--t-ok, #2f7d4f); }
+.om-status-warning { color: var(--t-warn, #9a5b00); }
+.om-status-error { color: var(--t-bad, #b42318); }
+.om-table-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--t-rule, #d5dde6); border-radius: var(--t-radius-control, 6px); }
+.om-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; }
+.om-table th { position: sticky; top: 0; z-index: 1; background: var(--t-surface-2, #eef2f6); color: var(--t-ink, #1b2430);
+               padding: 8px; border-bottom: 1px solid var(--t-rule-strong, #b8c4d0); white-space: nowrap; }
+.om-table td { padding: 6px 8px; border-bottom: 1px solid var(--t-rule, #e1e7ee); vertical-align: top; }
+.om-edit-table td { padding: 4px 6px; }
+.om-edit-table input.form-control { min-width: 120px; background: var(--t-input, #fff); color: var(--t-ink, #1b2430); }
+.om-edit-table .om-cell-customer input { min-width: 220px; }
+.om-edit-table .om-cell-date input { min-width: 110px; }
+.om-edit-table input[readonly] { opacity: .7; }
+.om-mono { font-family: var(--t-mono, Consolas, monospace); }
+.om-muted { color: var(--t-muted, #5a6878); }
+.om-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .75rem; font-weight: 700; text-transform: uppercase;
+            background: var(--t-surface-2, #e7ebf0); color: var(--t-ink-2, #33404f); white-space: nowrap; }
+.om-ready, .om-pushed { background: var(--t-ok-soft, #e3f3e8); color: var(--t-ok, #2f7d4f); }
+.om-review, .om-edited { background: var(--t-warn-soft, #fff1d6); color: var(--t-warn, #9a5b00); }
+.om-error { background: var(--t-bad-soft, #fde7e4); color: var(--t-bad, #b42318); }
+.om-row-selected td { background: var(--t-accent-soft, #eaf2fc); }
+.om-row-pushed td { opacity: .65; }
+.om-issues { margin: 0; padding-left: 16px; min-width: 240px; font-size: .8rem; }
+.om-issue-error { color: var(--t-bad, #b42318); }
+.om-issue-warning { color: var(--t-warn, #9a5b00); }
+.om-issue-edited { color: var(--t-muted, #5a6878); font-style: italic; }
+.om-diff-group tr:first-child td { border-top: 2px solid var(--t-rule-strong, #b8c4d0); }
+.om-file-only td { background: var(--t-warn-soft, #fff7e6); }
+.om-list { font-family: var(--t-mono, Consolas, monospace); font-size: .8rem; max-height: 240px; overflow: auto; overflow-wrap: anywhere; margin: 8px 0 0; }
+.om-note { font-size: .85rem; color: var(--t-muted, #5a6878); margin: 8px 0; }
+.om-empty { margin: 0; color: var(--t-ok, #2f7d4f); font-weight: 600; }
+details > summary { cursor: pointer; color: var(--t-link, #1857a0); margin: 4px 0; }

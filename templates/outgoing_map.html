@@ -1,0 +1,127 @@
+{% macro record_cells(r) %}<td class="om-mono">{{ r.outgoing }}</td><td>{{ r.so }}</td><td>{{ r.customer }}</td><td>{{ r.invoice }}</td><td>{{ r.date }}</td>{% endmacro %}
+<!doctype html>
+<html lang="en" data-rt="wayfind">
+<head>
+    <script>(function () { try { var theme = localStorage.getItem('receivingTheme'); if (['furrow', 'console', 'wayfind'].indexOf(theme) >= 0) document.documentElement.dataset.rt = theme; } catch (e) {} })();</script>
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='Icon.ico') }}">
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Outgoing Form Map</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="{{ url_for('static', filename='erp.css') }}?v=9" rel="stylesheet">
+    <link href="{{ url_for('static', filename='outgoing_map.css') }}?v=1" rel="stylesheet">
+    {% include 'theme_head.html' %}
+</head>
+<body class="bg-light">
+<main class="container-fluid py-4 om-page">
+    {% include 'brand_header.html' %}
+
+    {% if error %}<div class="alert alert-danger" role="alert"><strong>Could not compare the file.</strong> {{ error }}</div>{% endif %}
+
+    {% if not result %}
+    <section class="om-card">
+        <h2 class="om-h2">1. Upload export</h2>
+        <form method="post" enctype="multipart/form-data" class="om-upload">
+            <input type="hidden" name="csrf_token" value="{{ session.outgoing_map_csrf }}">
+            <label class="form-label" for="om-file">Ragic “WO check list” export (.xlsx or .csv)</label>
+            <div class="om-upload-row">
+                <input class="form-control" id="om-file" type="file" name="file" accept=".xlsx,.xlsm,.csv" required>
+                <button class="btn btn-primary" type="submit">Upload and compare</button>
+            </div>
+            <p class="form-text mb-0">Needs columns <b>Outgoing Form#</b>, <b>SO No</b> (or WO/SO #, SO#, SO/PI#), <b>Customer</b>, <b>Invoice#</b>; <b>Invoice Date</b> is optional.
+               Text is trimmed, line breaks are removed, and dates become YYYY-MM-DD. Nothing is written to the database until you press <b>Push</b>.</p>
+        </form>
+    </section>
+    {% else %}
+    {% set s = result.stats %}
+    <section class="om-card">
+        <div class="om-file">File: <b>{{ filename }}</b> · {{ s.file_rows }} rows · {{ s.file_outgoing }} outgoing numbers · Database: {{ s.db_rows }} rows / {{ s.db_outgoing }} outgoing numbers</div>
+        <div class="om-stats">
+            <a class="om-stat om-stat-new" href="#om-new"><strong>{{ s.new_outgoing }}</strong><span>New outgoing# ({{ s.new_rows }} rows)</span></a>
+            <a class="om-stat om-stat-changed" href="#om-changed"><strong>{{ s.changed_outgoing }}</strong><span>Different from database</span></a>
+            <a class="om-stat" href="#om-unchanged"><strong>{{ s.unchanged_outgoing }}</strong><span>Unchanged</span></a>
+            <a class="om-stat" href="#om-excluded"><strong>{{ s.excluded_rows }}</strong><span>Rows without outgoing#</span></a>
+            <a class="om-stat" href="#om-db-only"><strong>{{ s.db_only_outgoing }}</strong><span>Only in database</span></a>
+        </div>
+    </section>
+
+    <section class="om-card" id="om-new" aria-labelledby="om-new-title">
+        <div class="om-section-head">
+            <h2 class="om-h2" id="om-new-title">New outgoing numbers — not in the database</h2>
+            <span class="om-legend"><span class="om-badge om-ready">ready</span> selected by default · <span class="om-badge om-review">review</span> check the warning, then select · <span class="om-badge om-error">error</span> must be fixed</span>
+        </div>
+        {% if result.new_rows %}
+        <div class="om-toolbar">
+            <input class="form-control" id="om-filter-text" type="search" placeholder="Filter outgoing#, SO, customer, invoice" aria-label="Filter rows">
+            <select class="form-select" id="om-filter-status" aria-label="Status filter">
+                <option value="">All statuses</option><option value="ready">Ready</option><option value="review">Review</option>
+                <option value="error">Error</option><option value="edited">Edited (not checked)</option><option value="selected">Selected</option><option value="pushed">Pushed</option>
+            </select>
+            <button class="btn btn-outline-secondary" type="button" id="om-select-ready">Select all ready</button>
+            <button class="btn btn-outline-secondary" type="button" id="om-select-none">Select none</button>
+            <button class="btn btn-outline-secondary" type="button" id="om-check">Re-check</button>
+            <button class="btn btn-outline-secondary" type="button" id="om-download">Download CSV</button>
+            <button class="btn btn-primary" type="button" id="om-push">Push selected</button>
+        </div>
+        <div id="om-status" class="om-status" role="status" aria-live="polite"></div>
+        <div class="om-table-wrap" role="region" aria-label="New rows; scroll for more" tabindex="0">
+            <table class="om-table om-edit-table">
+                <thead><tr><th scope="col">Push</th><th scope="col">Status</th><th scope="col">Outgoing Form#</th><th scope="col">WO/SO #</th><th scope="col">Customer</th><th scope="col">Invoice#</th><th scope="col">Invoice Date</th><th scope="col">Issues</th><th scope="col">File row</th><th scope="col"><span class="visually-hidden">Delete</span></th></tr></thead>
+                <tbody id="om-rows"></tbody>
+            </table>
+        </div>
+        <p class="om-note">Edit any cell, then <b>Re-check</b>. Checking a box selects every row of that outgoing number — an outgoing number must be pushed with all its rows, because once it exists in the database this tool no longer adds to it. Use ✕ to drop a row. Each push is logged in <code>instance/outgoing_map_pushes</code>.</p>
+        <script type="application/json" id="om-data">{{ {'rows': result.new_rows, 'filename': filename, 'csrf': session.outgoing_map_csrf, 'check_url': url_for('outgoing_map.check'), 'push_url': url_for('outgoing_map.push')}|tojson }}</script>
+        {% else %}
+        <p class="om-empty">Every outgoing number in this file is already in the database.</p>
+        {% endif %}
+    </section>
+
+    <section class="om-card" id="om-changed">
+        <h2 class="om-h2">Different from database <small>({{ result.changed|length }})</small></h2>
+        <p class="om-note">Outgoing numbers that exist in both, but whose SO / customer / invoice / date rows differ. Shown for review only — nothing here is pushed.</p>
+        {% if result.changed %}
+        <details {% if result.changed|length <= 30 %}open{% endif %}><summary>Show {{ result.changed|length }} outgoing numbers</summary>
+        <div class="om-table-wrap">
+            <table class="om-table">
+                <thead><tr><th scope="col">Source</th><th scope="col">Outgoing Form#</th><th scope="col">WO/SO #</th><th scope="col">Customer</th><th scope="col">Invoice#</th><th scope="col">Invoice Date</th><th scope="col">File row</th></tr></thead>
+                {% for c in result.changed %}
+                <tbody class="om-diff-group">
+                    {% for r in c.file_only %}<tr class="om-file-only"><td><span class="om-badge om-review">file</span></td>{{ record_cells(r) }}<td>{{ r.source_rows|join(', ') }}</td></tr>{% endfor %}
+                    {% for r in c.db_only %}<tr class="om-db-only"><td><span class="om-badge">database</span></td>{{ record_cells(r) }}<td></td></tr>{% endfor %}
+                    {% if c.same %}<tr><td colspan="7" class="om-muted">+ {{ c.same }} identical row(s)</td></tr>{% endif %}
+                </tbody>
+                {% endfor %}
+            </table>
+        </div>
+        </details>
+        {% endif %}
+    </section>
+
+    <section class="om-card" id="om-unchanged">
+        <h2 class="om-h2">Unchanged <small>({{ result.unchanged|length }})</small></h2>
+        {% if result.unchanged %}<details><summary>Show outgoing numbers</summary><p class="om-list">{{ result.unchanged|join(', ') }}</p></details>{% endif %}
+    </section>
+
+    <section class="om-card" id="om-excluded">
+        <h2 class="om-h2">Rows without an outgoing number <small>({{ result.excluded|length }})</small></h2>
+        <p class="om-note">Blank, N/A or “No Outgoing#”. Not compared or pushed; fix them in Ragic and export again.</p>
+        {% if result.excluded %}
+        <details><summary>Show rows</summary>
+        <div class="om-table-wrap"><table class="om-table">
+            <thead><tr><th scope="col">File row</th><th scope="col">Outgoing Form#</th><th scope="col">WO/SO #</th><th scope="col">Customer</th><th scope="col">Invoice#</th><th scope="col">Invoice Date</th></tr></thead>
+            <tbody>{% for r in result.excluded %}<tr><td>{{ r.source_row }}</td>{{ record_cells(r) }}</tr>{% endfor %}</tbody>
+        </table></div>
+        </details>
+        {% endif %}
+    </section>
+
+    <section class="om-card" id="om-db-only">
+        <h2 class="om-h2">Only in the database <small>({{ result.db_only|length }})</small></h2>
+        <p class="om-note">In outgoing_records but not in this file (the export may cover a shorter period). Nothing is deleted.</p>
+        {% if result.db_only %}<details><summary>Show outgoing numbers</summary><p class="om-list">{{ result.db_only|join(', ') }}</p></details>{% endif %}
+    </section>
+    {% endif %}
+</main>
+{% if result and result.new_rows %}<script src="{{ url_for('static', filename='outgoing_map.js') }}?v=1" defer></script>{% endif %}
+</body>
+</html>

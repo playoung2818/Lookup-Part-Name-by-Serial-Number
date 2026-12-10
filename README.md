@@ -12,6 +12,11 @@
 - **Receiving** (`/receiving`): generate a receiving template from shipment files,
   enter serials by scanning or pasting, generate consecutive serial lists, and
   produce the incoming Word form. See [RECEIVING.md](RECEIVING.md).
+- **Outgoing Form Map** (`/outgoing-map/`): upload the Ragic "WO check list" export
+  (.xlsx/.csv). It is cleaned (same rules as `File_Rename_Map/build_map.py`) and compared with
+  `public.outgoing_records`: new outgoing#, rows that differ, unchanged, rows without an
+  outgoing#, and database-only. New rows can be edited, re-checked and pushed (INSERT only;
+  existing outgoing# are never changed). Each push is logged in `instance/outgoing_map_pushes/`.
 - **Work orders** (`/work-orders/`), **Inventory count** (`/inventory-count`),
   **Warehouse borrow log** (`/warehouse-borrow-log/`). See [INVENTORY_LOOKUP.md](INVENTORY_LOOKUP.md).
 - **JSON API**: `GET /api/lookup?serial_number=...` and the token-protected

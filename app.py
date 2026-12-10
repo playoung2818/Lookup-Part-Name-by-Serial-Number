@@ -25,6 +25,7 @@ from routes.Work_Order_Routes import work_orders_bp
 from routes.Borrow_Log_Routes import borrow_log_bp
 from routes.Inventory_Count_Routes import inventory_count_bp
 from routes.Receiving_Routes import receiving_bp
+from routes.Outgoing_Map_Routes import outgoing_map_bp
 
 def create_app(test_config=None):
     """Application factory — makes testing & deployment easier."""
@@ -50,6 +51,7 @@ def create_app(test_config=None):
     app.register_blueprint(borrow_log_bp)
     app.register_blueprint(inventory_count_bp)
     app.register_blueprint(receiving_bp)
+    app.register_blueprint(outgoing_map_bp)
     # Signed preview forms can exceed Flask's default 500 KB field limit.
     app.config['MAX_FORM_MEMORY_SIZE'] = 10 * 1024 * 1024
 
