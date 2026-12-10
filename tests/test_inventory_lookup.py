@@ -71,12 +71,30 @@ class InventoryLookupTests(unittest.TestCase):
                 self.assertNotIn(b'HIDDEN_VALUE', response.data)
                 self.assertIn(b'RAM', response.data)
                 if 'item=' in url:
-                    self.assertIn(b'<th scope="col">Picked (WIP)</th>', response.data)
+                    self.assertIn(b'<th scope="col" class="col-picked-wip">Picked (WIP)</th>', response.data)
                     self.assertIn(b'WIP_VISIBLE', response.data)
                     self.assertNotIn(b'<th scope="col">On Hand - WIP</th>', response.data)
                     self.assertNotIn(b'SO_STOCK_HIDDEN', response.data)
                 else:
                     self.assertIn(b'<th scope="col">On Hand - WIP</th>', response.data)
+
+    def test_picked_status_partial_highlight_and_collapsed_ordered_qty(self):
+        data = payload()
+        data['so_columns'] = ['QB Num', 'Ordered Qty', 'Picked (WIP)', 'Picked']
+        data['so_rows'] = [
+            {'QB Num': 'SO-PARTIAL', 'Ordered Qty': '3.0', 'Picked (WIP)': '1', 'Picked': 'Partial'},
+            {'QB Num': 'SO-FULL', 'Ordered Qty': '3.0', 'Picked (WIP)': '3', 'Picked': 'Partial'},
+            {'QB Num': 'SO-NONE', 'Ordered Qty': '3.0', 'Picked (WIP)': '0', 'Picked': 'Picked'},
+        ]
+        with patch('routes.Inventory_Count_Routes.requests.get', return_value=self.response(data)):
+            html = self.client.get('/inventory_count?item=RAM').get_data(as_text=True)
+        self.assertIn('ordered-collapsed', html)
+        self.assertIn('<td class="qb-partial" title="Partially picked: 1 of 3.0">SO-PARTIAL</td>', html)
+        self.assertIn('<td>SO-FULL</td>', html)
+        self.assertIn('<td>SO-NONE</td>', html)
+        self.assertNotIn('<td>Partial</td>', html)
+        self.assertEqual(html.count('<td>Picked</td>'), 2)
+        self.assertEqual(html.count('<td>No</td>'), 1)
 
     def test_reload_preserves_item_and_requests_mrp_refresh(self):
         with patch('routes.Inventory_Count_Routes.requests.get', return_value=self.response()) as get:

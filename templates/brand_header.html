@@ -2,13 +2,14 @@
 {% set so_mode = request.blueprint == 'work_orders' %}
 {% set inventory_mode = request.blueprint == 'inventory_count' %}
 {% set receiving_mode = request.blueprint == 'receiving' %}
+{% set outgoing_map_mode = request.blueprint == 'outgoing_map' %}
 {% set serial_mode = request.blueprint == 'index' %}
 {% set lookup_mode = serial_mode or so_mode or inventory_mode %}
 {% set entry_mode = request.endpoint == 'borrow_log.batch' %}
 {% set edit_mode = request.endpoint == 'borrow_log.edit' %}
 {% set search_value = query|default('') if so_mode or request.endpoint == 'index.lookup' else item|default('') if inventory_mode else serial_number|default('') if serial_mode else '' %}
 {% set search_autofocus = lookup_mode %}
-{% macro nav_icon(kind) %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{% if kind == 'borrow' %}<path d="M3 7h18M17 3l4 4-4 4M21 17H3M7 13l-4 4 4 4"/>{% else %}<path d="M12 3v10m-4-4 4 4 4-4M5 10l-2 5v6h18v-6l-2-5M3 15h5l2 3h4l2-3h5"/>{% endif %}</svg>{% endmacro %}
+{% macro nav_icon(kind) %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{% if kind == 'borrow' %}<path d="M3 7h18M17 3l4 4-4 4M21 17H3M7 13l-4 4 4 4"/>{% elif kind == 'outgoing' %}<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M9 15h6m-3-3 3 3-3 3"/>{% else %}<path d="M12 3v10m-4-4 4 4 4-4M5 10l-2 5v6h18v-6l-2-5M3 15h5l2 3h4l2-3h5"/>{% endif %}</svg>{% endmacro %}
 {% macro nav_link(kind, label, href, active) %}<a class="nav-{{ kind }}{{ ' active' if active }}" {% if active %}aria-current="page"{% endif %} href="{{ href }}">{{ nav_icon(kind) }}<span>{{ label }}</span></a>{% endmacro %}
 <a class="skip-link" href="#workspace-content">Skip to content</a>
 <aside class="app-sidebar" aria-label="Application navigation">
@@ -17,20 +18,28 @@
     <nav class="sidebar-nav" aria-labelledby="warehouse-nav-label">
         {{ nav_link('receiving', 'Receiving', url_for('receiving.index'), receiving_mode) }}
         {{ nav_link('borrow', 'Warehouse Borrow Log', url_for('borrow_log.index'), borrow_mode) }}
+        {{ nav_link('outgoing', 'Outgoing Form Map', url_for('outgoing_map.index'), outgoing_map_mode) }}
     </nav>
     <div class="sidebar-footer">Neousys Technology<span>Warehouse management</span></div>
 </aside>
 {# Warehouse action pages (Receiving, Borrow Log) have no search bar. #}
-{% if not home_page and not receiving_mode and not borrow_mode %}
+{% if not home_page and not receiving_mode and not borrow_mode and not outgoing_map_mode %}
 {% include 'search_box.html' %}
 {% endif %}
 {# Receiving renders its own header with the action bar (receiving.html). #}
 {% if not lookup_mode and not home_page and not receiving_mode %}
 <header class="brand-header" id="workspace-content" tabindex="-1">
+    {% if outgoing_map_mode %}
+    <div><div class="page-eyebrow">WAREHOUSE / OUTGOING</div>
+    <h1 class="page-title">Outgoing Form Map</h1>
+    <p class="page-description">Upload the WO check list export, compare it with outgoing records, and add outgoing numbers that are not in the database yet.</p></div>
+    {% if result %}<a class="btn btn-outline-secondary" href="{{ url_for('outgoing_map.index') }}">Upload another file</a>{% endif %}
+    {% else %}
     <div><div class="page-eyebrow">WAREHOUSE / BORROWING</div>
     <h1 class="page-title">{{ 'New borrow entries' if entry_mode else 'Edit borrow record' if edit_mode else 'Warehouse Borrow Log' }}</h1>
     <p class="page-description">{{ 'Enter one item per row. Save your entries together.' if entry_mode else 'Update item details and record returns.' if edit_mode else 'Track borrowed items, outstanding quantities, and returns.' }}</p></div>
     {% if borrow_mode and (entry_mode or edit_mode) %}<a class="btn btn-outline-secondary" href="{{ url_for('borrow_log.index') }}">← Back to log</a>{% endif %}
+    {% endif %}
 </header>
 {% endif %}
 <script src="{{ url_for('static', filename='global_search.js') }}?v=3" defer></script>

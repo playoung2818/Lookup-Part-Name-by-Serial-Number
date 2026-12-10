@@ -20,3 +20,6 @@ venv/
 *.log
 
 *.ps1
+
+# Outgoing Form Map push logs (business data)
+instance/outgoing_map_pushes/

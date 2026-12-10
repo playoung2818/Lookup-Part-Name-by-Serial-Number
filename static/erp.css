@@ -37,6 +37,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .sidebar-nav a.active svg { color: var(--accent); }
 .sidebar-nav .nav-borrow svg { color: #e0a800; }  /* yellow */
 .sidebar-nav .nav-receiving svg { color: #d97706; }
+.sidebar-nav .nav-outgoing svg { color: #0f8a7e; }
 /* Lookup stays at the top; Warehouse actions sit at the bottom, above the footer. */
 .nav-actions-label { margin: 0; padding: 18px 18px 6px; border-top: 0; }
 .sidebar-footer { margin-top: auto; padding: 16px 18px; border-top: 1px solid var(--line); color: #526174; font-size: 11px; }
