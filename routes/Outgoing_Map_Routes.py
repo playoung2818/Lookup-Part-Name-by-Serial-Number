@@ -9,8 +9,8 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from functions.outgoing_map import (UploadError, check_selection, clean_submitted, compare, insert_rows,
-                                    load_database, parse_rows, read_upload, validate)
+from functions.outgoing_map import (UploadError, check_selection, clean_submitted, clean_text, compare, insert_rows,
+                                    latest_outgoing, load_database, parse_range, parse_rows, read_upload, validate)
 from models.models import db
 
 outgoing_map_bp = Blueprint('outgoing_map', __name__, url_prefix='/outgoing-map')
@@ -27,33 +27,50 @@ def require_csrf(value):
         abort(400, description='This page has expired. Reload it and upload the file again.')
 
 
+def upload_page(error=None, code=200, range_from='', range_to=''):
+    """Upload form; shows the latest outgoing number in the database as a hint for From."""
+    try:
+        with db.engine.connect() as connection:
+            latest = latest_outgoing(load_database(connection))
+    except SQLAlchemyError:
+        current_app.logger.exception('Outgoing map: could not read the latest outgoing number')
+        latest = ''
+    return render_template('outgoing_map.html', result=None, error=error, latest=latest,
+                           range_from=range_from, range_to=range_to), code
+
+
 @outgoing_map_bp.get('/')
 def index():
     csrf_token()
-    return render_template('outgoing_map.html', result=None, error=None)
+    # "Upload another file / change range" keeps the previous range filled in.
+    return upload_page(range_from=clean_text(request.args.get('range_from', ''))[:50],
+                       range_to=clean_text(request.args.get('range_to', ''))[:50])
 
 
 @outgoing_map_bp.post('/')
 def upload():
     require_csrf(request.form.get('csrf_token'))
+    range_from = clean_text(request.form.get('range_from', ''))[:50]
+    range_to = clean_text(request.form.get('range_to', ''))[:50]
     if (request.content_length or 0) > MAX_UPLOAD:
-        return render_template('outgoing_map.html', result=None, error='The file is larger than 25 MB.'), 413
+        return upload_page('The file is larger than 25 MB.', 413, range_from, range_to)
     upload_file = request.files.get('file')
     if not upload_file or not upload_file.filename:
-        return render_template('outgoing_map.html', result=None, error='Choose a .xlsx or .csv file.'), 400
+        return upload_page('Choose a .xlsx or .csv file.', 400, range_from, range_to)
     try:
+        bounds = parse_range(range_from, range_to)
         rows = parse_rows(read_upload(upload_file.filename, upload_file.read(MAX_UPLOAD + 1)))
     except UploadError as error:
-        return render_template('outgoing_map.html', result=None, error=str(error)), 400
+        return upload_page(str(error), 400, range_from, range_to)
     try:
         with db.engine.connect() as connection:
             database = load_database(connection)
     except SQLAlchemyError:
         current_app.logger.exception('Outgoing map: could not read outgoing_records')
-        return render_template('outgoing_map.html', result=None,
-                               error='Could not read outgoing_records from the database. Try again.'), 503
-    result = compare(rows, database)
-    return render_template('outgoing_map.html', result=result, filename=upload_file.filename, error=None)
+        return upload_page('Could not read outgoing_records from the database. Try again.', 503, range_from, range_to)
+    result = compare(rows, database, bounds)
+    return render_template('outgoing_map.html', result=result, filename=upload_file.filename, error=None,
+                           range_from=range_from, range_to=range_to)
 
 
 def submitted_rows():

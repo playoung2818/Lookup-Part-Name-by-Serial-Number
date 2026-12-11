@@ -6,6 +6,9 @@
 .om-h2 small { font-weight: 400; color: var(--t-muted, #5a6878); }
 .om-upload-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .om-upload-row input { flex: 1 1 360px; max-width: 640px; }
+.om-range { margin: 6px 0 12px; }
+.om-range legend { font-size: 1rem; }
+.om-range .om-upload-row > div { flex: 0 1 220px; }
 .om-file { color: var(--t-muted, #5a6878); margin-bottom: 12px; overflow-wrap: anywhere; }
 .om-stats { display: flex; gap: 12px; flex-wrap: wrap; }
 .om-stat { display: flex; flex-direction: column; min-width: 170px; padding: 10px 16px; border: 1px solid var(--t-rule, #d5dde6);
