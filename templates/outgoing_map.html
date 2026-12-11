@@ -8,7 +8,7 @@
     <title>Outgoing Form Map</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="{{ url_for('static', filename='erp.css') }}?v=9" rel="stylesheet">
-    <link href="{{ url_for('static', filename='outgoing_map.css') }}?v=1" rel="stylesheet">
+    <link href="{{ url_for('static', filename='outgoing_map.css') }}?v=2" rel="stylesheet">
     {% include 'theme_head.html' %}
 </head>
 <body class="bg-light">
@@ -25,8 +25,19 @@
             <label class="form-label" for="om-file">Ragic “WO check list” export (.xlsx or .csv)</label>
             <div class="om-upload-row">
                 <input class="form-control" id="om-file" type="file" name="file" accept=".xlsx,.xlsm,.csv" required>
-                <button class="btn btn-primary" type="submit">Upload and compare</button>
             </div>
+            <fieldset class="om-range">
+                <legend class="form-label">Outgoing Form# range <span class="om-muted">(optional — blank compares the whole file)</span></legend>
+                <div class="om-upload-row">
+                    <div><label class="form-label" for="om-from">From</label>
+                        <input class="form-control om-mono" id="om-from" name="range_from" value="{{ range_from|default('') }}" maxlength="50" placeholder="e.g. O2603-032" autocomplete="off"></div>
+                    <div><label class="form-label" for="om-to">To</label>
+                        <input class="form-control om-mono" id="om-to" name="range_to" value="{{ range_to|default('') }}" maxlength="50" placeholder="e.g. O2612-048" autocomplete="off"></div>
+                </div>
+                <p class="form-text mb-0">Both ends are included. Ordered by year-month, then number (O2603-032 … O2603-200, O2604-001 …).
+                   {% if latest %}Latest in database: <button type="button" class="btn btn-link btn-sm p-0 om-mono" onclick="document.getElementById('om-from').value=this.textContent">{{ latest }}</button>.{% endif %}</p>
+            </fieldset>
+            <button class="btn btn-primary" type="submit">Upload and compare</button>
             <p class="form-text mb-0">Needs columns <b>Outgoing Form#</b>, <b>SO No</b> (or WO/SO #, SO#, SO/PI#), <b>Customer</b>, <b>Invoice#</b>; <b>Invoice Date</b> is optional.
                Text is trimmed, line breaks are removed, and dates become YYYY-MM-DD. Nothing is written to the database until you press <b>Push</b>.</p>
         </form>
@@ -34,13 +45,16 @@
     {% else %}
     {% set s = result.stats %}
     <section class="om-card">
-        <div class="om-file">File: <b>{{ filename }}</b> · {{ s.file_rows }} rows · {{ s.file_outgoing }} outgoing numbers · Database: {{ s.db_rows }} rows / {{ s.db_outgoing }} outgoing numbers</div>
+        <div class="om-file">File: <b>{{ filename }}</b> · {{ s.file_rows }} rows
+            {% if range_from or range_to %}· Range: <b class="om-mono">{{ range_from or 'start' }} → {{ range_to or 'end' }}</b> ({{ s.file_outgoing }} outgoing numbers in range){% else %}· {{ s.file_outgoing }} outgoing numbers{% endif %}
+            · Database: {{ s.db_rows }} rows / {{ s.db_outgoing }} outgoing numbers</div>
         <div class="om-stats">
             <a class="om-stat om-stat-new" href="#om-new"><strong>{{ s.new_outgoing }}</strong><span>New outgoing# ({{ s.new_rows }} rows)</span></a>
             <a class="om-stat om-stat-changed" href="#om-changed"><strong>{{ s.changed_outgoing }}</strong><span>Different from database</span></a>
             <a class="om-stat" href="#om-unchanged"><strong>{{ s.unchanged_outgoing }}</strong><span>Unchanged</span></a>
             <a class="om-stat" href="#om-excluded"><strong>{{ s.excluded_rows }}</strong><span>Rows without outgoing#</span></a>
-            <a class="om-stat" href="#om-db-only"><strong>{{ s.db_only_outgoing }}</strong><span>Only in database</span></a>
+            <a class="om-stat" href="#om-db-only"><strong>{{ s.db_only_outgoing }}</strong><span>Only in database{{ ' (in range)' if range_from or range_to }}</span></a>
+            {% if range_from or range_to %}<a class="om-stat" href="#om-out-of-range"><strong>{{ s.out_of_range_outgoing }}</strong><span>Skipped by range ({{ s.out_of_range_rows }} rows)</span></a>{% endif %}
         </div>
     </section>
 
@@ -114,6 +128,21 @@
         </details>
         {% endif %}
     </section>
+
+    {% if range_from or range_to %}
+    <section class="om-card" id="om-out-of-range">
+        <h2 class="om-h2">Skipped by range <small>({{ s.out_of_range_outgoing }} outgoing numbers / {{ s.out_of_range_rows }} rows)</small></h2>
+        <p class="om-note">Outside {{ range_from or 'start' }} → {{ range_to or 'end' }}. Not compared or pushed. Numbers whose format is not recognized are listed first — their position cannot be determined, so check them by hand.</p>
+        {% if result.out_of_range %}
+        <details {% if result.out_of_range[0].reason.startswith('format') %}open{% endif %}><summary>Show rows</summary>
+        <div class="om-table-wrap"><table class="om-table">
+            <thead><tr><th scope="col">Reason</th><th scope="col">File row</th><th scope="col">Outgoing Form#</th><th scope="col">WO/SO #</th><th scope="col">Customer</th><th scope="col">Invoice#</th><th scope="col">Invoice Date</th></tr></thead>
+            <tbody>{% for r in result.out_of_range %}<tr><td>{% if r.reason.startswith('format') %}<span class="om-badge om-review">{{ r.reason }}</span>{% else %}{{ r.reason }}{% endif %}</td><td>{{ r.source_row }}</td>{{ record_cells(r) }}</tr>{% endfor %}</tbody>
+        </table></div>
+        </details>
+        {% endif %}
+    </section>
+    {% endif %}
 
     <section class="om-card" id="om-db-only">
         <h2 class="om-h2">Only in the database <small>({{ result.db_only|length }})</small></h2>

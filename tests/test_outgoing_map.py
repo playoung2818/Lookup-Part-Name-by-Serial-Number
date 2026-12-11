@@ -9,7 +9,8 @@ import pandas as pd
 from sqlalchemy import text
 
 from app import create_app
-from functions.outgoing_map import (UploadError, clean_date, clean_text, compare, parse_rows, read_upload)
+from functions.outgoing_map import (UploadError, clean_date, clean_text, compare, outgoing_order, parse_range,
+                                    parse_rows, read_upload)
 from models.models import db
 
 HEADER = ['Outgoing Form#', 'SO No', 'Customer', 'Invoice#', 'Invoice Date']
@@ -45,6 +46,20 @@ class CleaningTests(unittest.TestCase):
         self.assertEqual(rows[0]['source_row'], 3)
         self.assertEqual(rows[0]['customer'], 'Acme Inc')
         self.assertEqual(rows[0]['date'], '2026-12-09')
+
+    def test_outgoing_order_and_range(self):
+        self.assertEqual(outgoing_order('O2603-059'), (2603, 59, 0))
+        self.assertEqual(outgoing_order(' o2603059 '), (2603, 59, 0))
+        self.assertEqual(outgoing_order('O2609-0032'), (2609, 32, 0))
+        self.assertLess(outgoing_order('O2603-200'), outgoing_order('O2604-001'))
+        self.assertLess(outgoing_order('O2509-001'), outgoing_order('O2509-001-1'))
+        self.assertIsNone(outgoing_order('For RMA'))
+        self.assertIsNone(outgoing_order('O2613-001'))  # month 13
+        self.assertEqual(parse_range('', ''), (None, None))
+        with self.assertRaisesRegex(UploadError, 'not like'):
+            parse_range('abc', '')
+        with self.assertRaisesRegex(UploadError, 'must not be after'):
+            parse_range('O2605-001', 'O2604-001')
 
     def test_csv_and_bad_files(self):
         csv = ('\ufeff' + ','.join(HEADER) + '\nO2612-001,SO-1,"A, Inc",DS-1,2026-12-09\n').encode('utf-8')
@@ -127,6 +142,41 @@ class OutgoingMapRouteTests(unittest.TestCase):
         self.assertIn('New Name', html)  # changed row shown
         self.assertIn('O2611-012', html)  # database only
         self.assertEqual(len(self.records()), 4)  # nothing written by upload
+
+    def test_upload_with_range(self):
+        response = self.client.post('/outgoing-map/', content_type='multipart/form-data', data={
+            'csrf_token': self.token, 'range_from': 'o2612-002', 'range_to': 'O2701-001',
+            'file': (io.BytesIO(xlsx([
+                ['O2611-010', 'SO-10', 'Same Co', 'DS-10', '2026-11-01'],   # before From
+                ['O2612-001', 'SO-20', 'Acme', 'DS-20', '2026-12-01'],      # before From
+                ['O2612-002', 'SO-21', 'Acme', 'DS-21', '2026-12-01'],      # From (inclusive)
+                ['O2612003', 'SO-22', 'Acme', 'DS-22', '2026-12-02'],       # compact form, in range
+                ['O2701-001', 'SO-23', 'Acme', 'DS-23', '2027-01-02'],      # To (inclusive)
+                ['O2701-002', 'SO-24', 'Acme', 'DS-24', '2027-01-02'],      # after To
+                ['For RMA', 'SO-25', 'Acme', 'DS-25', '2026-12-03'],        # position unknown
+                ['N/A', 'SO-26', 'X', '', ''],                              # no outgoing number
+            ])), 'export.xlsx')})
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        data = json.loads(html.split('id="om-data">', 1)[1].split('</script>', 1)[0])
+        self.assertEqual([r['outgoing'] for r in data['rows']], ['O2612-002', 'O2612003', 'O2701-001'])
+        self.assertIn('Skipped by range (4 rows)', html)
+        self.assertLess(html.index('format not recognized'), html.index('before From'))
+        self.assertNotIn('O2611-012', html.split('id="om-db-only"', 1)[1])  # database-only limited to range
+        self.assertIn('range_from=o2612-002', html)  # "change range" link keeps the range
+
+    def test_bad_range_is_rejected(self):
+        response = self.client.post('/outgoing-map/', content_type='multipart/form-data', data={
+            'csrf_token': self.token, 'range_from': 'O2605-001', 'range_to': 'O2604-001',
+            'file': (io.BytesIO(xlsx([['O2612-001', 'SO-1', 'A', 'DS-1', '']])), 'export.xlsx')})
+        self.assertEqual(response.status_code, 400)
+        html = response.get_data(as_text=True)
+        self.assertIn('must not be after', html)
+        self.assertIn('value="O2605-001"', html)  # input kept
+
+    def test_latest_hint(self):
+        # O2611013 (no dash) sorts after O2611-012: position is by month and number, not text.
+        self.assertIn('>O2611013</button>', self.client.get('/outgoing-map/').get_data(as_text=True))
 
     def test_compare_counts(self):
         database = {'by_outgoing': {'O1': {('O1', 'S', 'C', 'I', '')}}, 'compact': {}, 'invoices': {}, 'total_rows': 1}

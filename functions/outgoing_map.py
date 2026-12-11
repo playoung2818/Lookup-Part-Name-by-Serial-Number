@@ -31,6 +31,8 @@ HEADER_ALIASES = {
 REQUIRED = ('outgoing', 'so', 'customer', 'invoice')
 PLACEHOLDERS = {'', 'N/A', 'NA', 'NO OUTGOING#', 'NO OUTGOING', 'NONE', '-', '--'}
 OUTGOING_PATTERN = re.compile(r'O\d{2}(?:0[1-9]|1[0-2])-\d{3}')
+# Loose form used only for ordering: O2603-059, O2603059, O-2603-059, O2609-0032, O2509-001-1.
+ORDER_PATTERN = re.compile(r'O-?(\d{2})(0[1-9]|1[0-2])-?(\d{3,4})(?:-(\d+))?')
 MAX_FIELD = 255
 MAX_ROWS = 20000
 
@@ -85,6 +87,43 @@ def compact_key(value: str) -> str:
 
 def is_placeholder(outgoing: str) -> bool:
     return outgoing_key(outgoing) in PLACEHOLDERS
+
+
+def outgoing_order(value: str):
+    """Sort key (YYMM, sequence, suffix) or None when the position cannot be determined."""
+    match = ORDER_PATTERN.fullmatch(outgoing_key(value))
+    if not match:
+        return None
+    yy, mm, seq, suffix = match.groups()
+    return int(yy + mm), int(seq), int(suffix or 0)
+
+
+def parse_range(start: str, end: str) -> tuple:
+    """Validate the optional From/To outgoing numbers chosen on the upload form."""
+    bounds = []
+    for label, value in (('From', start), ('To', end)):
+        value = clean_text(value)
+        if value and outgoing_order(value) is None:
+            raise UploadError(f'{label} Outgoing Form# "{value}" is not like O2603-032.')
+        bounds.append(outgoing_order(value) if value else None)
+    if bounds[0] and bounds[1] and bounds[0] > bounds[1]:
+        raise UploadError('From Outgoing Form# must not be after To Outgoing Form#.')
+    return tuple(bounds)
+
+
+def range_position(value: str, bounds: tuple) -> str:
+    """'' when inside the range, otherwise the reason the outgoing number is skipped."""
+    start, end = bounds
+    if not start and not end:
+        return ''
+    order = outgoing_order(value)
+    if order is None:
+        return 'format not recognized, position unknown'
+    if start and order < start:
+        return 'before From'
+    if end and order > end:
+        return 'after To'
+    return ''
 
 
 def normalize_header(value) -> str:
@@ -183,6 +222,15 @@ def load_database(connection) -> dict:
     return {'by_outgoing': by_outgoing, 'compact': compact, 'invoices': invoices, 'total_rows': total}
 
 
+def latest_outgoing(database: dict) -> str:
+    """Highest standard outgoing number in the database (shown as a hint for From)."""
+    ordered = [(outgoing_order(k), k) for k in database['by_outgoing'] if outgoing_order(k)]
+    if not ordered:
+        return ''
+    key = max(ordered)[1]
+    return sorted(database['by_outgoing'][key])[0][0]
+
+
 def record_tuple(row: dict) -> tuple:
     return tuple(row[k] for k in ('outgoing', 'so', 'customer', 'invoice', 'date'))
 
@@ -193,13 +241,19 @@ def tuple_dict(record: tuple) -> dict:
 
 # ---------------------------------------------------------------- compare & validate
 
-def compare(rows: list[dict], database: dict) -> dict:
-    """Split the file into new / changed / unchanged outgoing numbers."""
-    excluded = [r for r in rows if is_placeholder(r['outgoing'])]
-    groups = defaultdict(dict)  # outgoing key -> {tuple: row (first occurrence, with all source rows)}
+def compare(rows: list[dict], database: dict, bounds: tuple = (None, None)) -> dict:
+    """Split the file into new / changed / unchanged outgoing numbers.
+    bounds (from parse_range) limits the comparison to an outgoing-number range."""
+    excluded, out_of_range, in_range_rows = [], [], []
     for row in rows:
         if is_placeholder(row['outgoing']):
-            continue
+            excluded.append(row)
+        elif reason := range_position(row['outgoing'], bounds):
+            out_of_range.append(dict(row, reason=reason))
+        else:
+            in_range_rows.append(row)
+    groups = defaultdict(dict)  # outgoing key -> {tuple: row (first occurrence, with all source rows)}
+    for row in in_range_rows:
         entry = groups[outgoing_key(row['outgoing'])].setdefault(record_tuple(row), dict(row, source_rows=[]))
         entry['source_rows'].append(row['source_row'])
         for field in ('warnings', 'errors'):  # a later duplicate may carry its own issue
@@ -226,16 +280,21 @@ def compare(rows: list[dict], database: dict) -> dict:
             'db_only': [tuple_dict(db_set[k]) for k in sorted(db_set.keys() - file_set.keys())],
             'same': len(file_set.keys() & db_set.keys()),
         })
-    db_only = sorted(database['by_outgoing'].keys() - groups.keys())
+    # With a range, database-only numbers are limited to the same range.
+    db_only = sorted(k for k in database['by_outgoing'].keys() - groups.keys() if not range_position(k, bounds))
     new_rows = [dict(r, id=i) for i, r in enumerate(new_rows)]
     return {
         'new_rows': validate(new_rows, database),
         'changed': changed,
         'unchanged': unchanged,
         'excluded': excluded,
+        # Unrecognized formats first: they are the ones a person may still want.
+        'out_of_range': sorted(out_of_range, key=lambda r: (r['reason'] != 'format not recognized, position unknown', r['source_row'])),
         'db_only': [sorted(database['by_outgoing'][k])[0][0] for k in db_only],
         'stats': {
             'file_rows': len(rows), 'excluded_rows': len(excluded), 'file_outgoing': len(groups),
+            'out_of_range_rows': len(out_of_range),
+            'out_of_range_outgoing': len({outgoing_key(r['outgoing']) for r in out_of_range}),
             'new_outgoing': len({outgoing_key(r['outgoing']) for r in new_rows}), 'new_rows': len(new_rows),
             'changed_outgoing': len(changed), 'unchanged_outgoing': len(unchanged),
             'db_only_outgoing': len(db_only), 'db_rows': database['total_rows'],

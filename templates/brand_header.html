@@ -33,7 +33,7 @@
     <div><div class="page-eyebrow">WAREHOUSE / OUTGOING</div>
     <h1 class="page-title">Outgoing Form Map</h1>
     <p class="page-description">Upload the WO check list export, compare it with outgoing records, and add outgoing numbers that are not in the database yet.</p></div>
-    {% if result %}<a class="btn btn-outline-secondary" href="{{ url_for('outgoing_map.index') }}">Upload another file</a>{% endif %}
+    {% if result %}<a class="btn btn-outline-secondary" href="{{ url_for('outgoing_map.index', range_from=range_from or None, range_to=range_to or None) }}">Upload another file / change range</a>{% endif %}
     {% else %}
     <div><div class="page-eyebrow">WAREHOUSE / BORROWING</div>
     <h1 class="page-title">{{ 'New borrow entries' if entry_mode else 'Edit borrow record' if edit_mode else 'Warehouse Borrow Log' }}</h1>
