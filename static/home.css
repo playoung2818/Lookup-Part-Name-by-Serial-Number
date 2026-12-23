@@ -47,6 +47,9 @@ body > main.home-page { display: block; min-height: 0; max-width: 1900px; }
 .climate-chart .line { fill: none; stroke: var(--t-accent, #206bc4); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .climate-chart .out { fill: var(--t-bad, #b23646); }
 .climate-chart .cursor { stroke: var(--t-ink-2, #36455a); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.climate-chart svg { cursor: crosshair; touch-action: pan-y; user-select: none; }
+.climate-chart .zoom-box { fill: var(--t-accent, #206bc4); fill-opacity: 0.12; stroke: var(--t-accent, #206bc4); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.climate-zoom-hint { margin: 4px 0 0; font-size: 11px; color: var(--t-muted, #626f80); text-align: right; }
 .climate-chart .empty { font-size: 14px; fill: var(--t-muted, #626f80); }
 .climate-tip { position: absolute; top: -6px; transform: translate(-50%, -100%); white-space: nowrap; font-size: 12px; padding: 4px 8px;
     background: var(--t-ink, #182433); color: var(--t-surface, #fff); pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -57,3 +60,24 @@ body > main.home-page { display: block; min-height: 0; max-width: 1900px; }
 .hum-state.off { color: var(--t-muted, #626f80); background: var(--t-surface-2, #eef2f6); }
 .hum-state.unknown { color: var(--t-warn, #8a661b); border-color: transparent; }
 .climate-actions { display: flex; align-items: center; gap: 8px; }
+
+.climate-scroll { position: relative; height: 12px; margin: 8px 0 0 calc(38 / 900 * 100%); width: calc(852 / 900 * 100%); background: var(--t-rule, #e6eaef); border-radius: 6px; cursor: pointer; touch-action: none; }
+.climate-scroll-thumb { position: absolute; top: 0; bottom: 0; min-width: 14px; background: var(--t-muted, #8a96a5); border-radius: 6px; cursor: grab; transition: background .15s; }
+.climate-scroll-thumb:hover, .climate-scroll-thumb.dragging { background: var(--t-accent, #206bc4); }
+.climate-scroll-thumb.dragging { cursor: grabbing; }
+.climate-scroll-thumb:focus-visible { outline: 2px solid var(--t-accent, #206bc4); outline-offset: 2px; }
+.climate-scroll.full { cursor: default; }
+.climate-scroll.full .climate-scroll-thumb { cursor: default; }
+
+
+/* Humidifier controls (password-protected; shown only if HUMIDIFIER_CONTROL_PASSWORD is set). */
+.hum-btn { margin-left: 6px; border: 1px solid var(--t-rule-strong, var(--line)); background: var(--t-surface, #fff); color: var(--t-ink-2, #36455a);
+    font: inherit; font-size: 11px; padding: 0 6px; cursor: pointer; }
+.hum-btn:hover { border-color: var(--t-accent, #206bc4); color: var(--t-accent, #206bc4); }
+.hum-confirm { display: flex; flex-direction: column; gap: 6px; padding: 10px; font-size: 12px;
+    border: 1px solid var(--t-rule-strong, var(--line)); background: var(--t-surface-2, #f6f8fa); }
+.hum-confirm p { margin: 0; font-weight: 600; }
+.hum-confirm label { color: var(--t-muted, #626f80); }
+.hum-confirm-actions { display: flex; gap: 6px; }
+.hum-confirm-error { color: var(--t-bad, #b23646); font-weight: 600; }
+.hum-confirm-error:empty { display: none; }

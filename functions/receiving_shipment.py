@@ -253,14 +253,21 @@ def reconcile(receiving, qb_physical):
     return rows
 
 
-def generate(receipt_path, packing_path, serial_path, output=None, reference_path=None):
+def generate(receipt_path, packing_path, serial_path, output=None, reference_path=None,
+             references=None, reference_source=None):
+    """``references`` (POD -> Reference dict, e.g. from public.pod_reference) takes
+    precedence over ``reference_path`` (legacy POD-Reference.xlsx)."""
     receipt = parse_receipt(receipt_path)
     packing, vendor_invoice, cartons, printed_qty = parse_packing(packing_path)
     # User explicitly selected this receipt/packing/export set. QB references
     # and vendor invoice numbers are different identifiers; preserve both.
     # Serial export invoice must still match the packing invoice exactly.
     pool, serial_rows, duplicate_serials = read_serials(serial_path, vendor_invoice)
-    references = read_references(reference_path)
+    if references is None:
+        references = read_references(reference_path)
+        if reference_path:
+            reference_source = reference_path.name
+    has_references = bool(reference_source)
     qb_physical = [line for line in receipt['lines'] if line.get('kind', 'Physical item') == 'Physical item' and line['qty'] > 0]
     qb_parts = {part_key(line['part']): line['part'] for line in qb_physical}
     book = Workbook()
@@ -279,7 +286,7 @@ def generate(receipt_path, packing_path, serial_path, output=None, reference_pat
             exceptions.append(['Missing POD - excluded', item['line'], item['part'],
                                f"Qty {item['qty']}; carton {item['carton']}. No POD guessed."])
             continue
-        if reference_path and not references.get(item['pod']):
+        if has_references and not references.get(item['pod']):
             exceptions.append(['Missing Reference', item['line'], item['part'], item['pod']])
         expand = not is_bulk(item['part'])
         reference = references.get(item['pod'], '')
@@ -336,11 +343,11 @@ def generate(receipt_path, packing_path, serial_path, output=None, reference_pat
         ['Excluded packing lines without POD', sum(not i['pod'] for i in packing)],
         ['Policy', 'Notebook accessory prefixes retain bulk quantities; all other items expand into Qty 1 rows. Missing export serials remain blank. The receiving workspace retains them and supports later SN entry and database updates.'],
         ['Cartons', 'Inherited across lines/pages until the next explicit carton. Carton ranges retained, not split into guessed individual cartons.'],
-        ['Reference', f'Values from {reference_path.name}; first exact POD match, matching notebook VLOOKUP behavior.' if reference_path else 'Blank: POD-Reference.xlsx not supplied.'],
+        ['Reference', f'Values from {reference_source}; first exact POD match, matching notebook VLOOKUP behavior.' if has_references else 'Blank: no POD reference source available.'],
         ['Source of receiving products', 'Packing models. A packing line described as "<QB item>, including <components>" is received as that QuickBooks parent item plus child component rows; other packing lines are received as their packing model.'],
         ['Reconciliation', 'Open PO price/bundle reconciliation NOT performed. No open PO data or invoice unit prices used.'],
         ['Excluded lines', 'All no-POD packing lines remain in Packing Lines and Exceptions for manual resolution.'],
-        ['Database', 'No database accessed or modified. Review before importing.'],
+        ['Database', 'No database records modified (POD references are only read). Review before importing.'],
         ['Files', f'{receipt_path.name}; {packing_path.name}; {serial_path.name}'],
     ]
     for row in summary:

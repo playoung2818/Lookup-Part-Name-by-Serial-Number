@@ -1,5 +1,8 @@
+import hmac
+import os
 import secrets
-from datetime import date
+import time
+from datetime import date, datetime
 from math import isfinite
 
 from flask import Blueprint, request, jsonify, current_app
@@ -14,13 +17,22 @@ api_bp = Blueprint('api', __name__)
 @api_bp.route('/climate', methods=['GET'])
 def climate():
     """Hub 2 humidity for the homepage panel: latest reading and chart points."""
-    from functions.switchbot import chart_data
+    from functions.switchbot import chart_data, as_utc
     ok_range = (current_app.config['CLIMATE_OK_MIN'], current_app.config['CLIMATE_OK_MAX'])
     recorder = current_app.extensions.get('climate_recorder')
     if request.args.get('refresh') == '1' and recorder is not None:
         recorder.refresh()  # fresh Hub 2 reading; skipped if one was taken in the last minute
+    start = end = None
+    if request.args.get('start') and request.args.get('end'):  # zoomed-in window (ISO 8601)
+        try:
+            start = as_utc(datetime.fromisoformat(request.args['start'].replace('Z', '+00:00')))
+            end = as_utc(datetime.fromisoformat(request.args['end'].replace('Z', '+00:00')))
+        except ValueError:
+            return jsonify(error='start and end must be ISO 8601 times.'), 400
+        if end <= start:
+            return jsonify(error='end must be after start.'), 400
     try:
-        data = chart_data(db.engine, request.args.get('range', '24h'), ok_range=ok_range)
+        data = chart_data(db.engine, request.args.get('range', '24h'), ok_range=ok_range, start=start, end=end)
     except SQLAlchemyError:
         current_app.logger.exception('Climate readings unavailable')
         return jsonify(error='Humidity history is unavailable.'), 503
@@ -40,9 +52,67 @@ def humidifier_service():
     return current_app.extensions['humidifier']
 
 
+def humidifier_state(app=None):
+    """One shared ControlState (weekend mode, manual hold) per app; KeepOn uses the same one.
+    Saved in instance/humidifier_control.json (HUMIDIFIER_STATE_FILE='' keeps it in memory only)."""
+    from functions.switchbot import ControlState, keep_on_options
+    app = app or current_app._get_current_object()
+    if 'humidifier_state' not in app.extensions:
+        path = app.config.get('HUMIDIFIER_STATE_FILE', os.path.join(app.instance_path, 'humidifier_control.json'))
+        app.extensions['humidifier_state'] = ControlState(
+            path or None, weekend_mode=keep_on_options(app.config)['weekend_mode_default'])
+    return app.extensions['humidifier_state']
+
+
+DAY_LABELS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
+
+
+def humidifier_control():
+    """Control settings for the homepage (never the password itself)."""
+    from functions.switchbot import keep_on_options
+    options = keep_on_options(current_app.config)
+    return dict(humidifier_state().snapshot(), enabled=bool(control_password()),
+                backup_days=[DAY_LABELS[day] for day in options['backup_days']],
+                on_below=options['on_below'], off_at=options['off_at'], hold_minutes=options['hold_minutes'])
+
+
+def control_password():
+    return str(current_app.config.get('HUMIDIFIER_CONTROL_PASSWORD') or '').strip()
+
+
+MAX_FAILURES, FAILURE_WINDOW = 5, 15 * 60  # wrong passwords per client address, seconds
+
+
+def password_error():
+    """None if the request carries the right control password, else an error response."""
+    expected = control_password()
+    if not expected:
+        return jsonify(error='Humidifier control is turned off. Set HUMIDIFIER_CONTROL_PASSWORD in .env.'), 403
+    if not request.is_json:  # JSON only: a plain cross-site form cannot send it
+        return jsonify(error='Send the request as JSON.'), 415
+    failures = current_app.extensions.setdefault('humidifier_failures', {})
+    client, now = request.remote_addr or '?', time.monotonic()
+    recent = [at for at in failures.get(client, []) if now - at < FAILURE_WINDOW]
+    if len(recent) >= MAX_FAILURES:
+        failures[client] = recent
+        return jsonify(error='Too many wrong passwords. Try again in 15 minutes.'), 429
+    password = (request.get_json(silent=True) or {}).get('password')
+    if not isinstance(password, str) or not hmac.compare_digest(password.encode(), expected.encode()):
+        failures[client] = recent + [now]
+        current_app.logger.warning('Humidifier control: wrong password from %s', client)
+        return jsonify(error='Wrong password.'), 401
+    failures.pop(client, None)
+    return None
+
+
+def no_store(response):
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @api_bp.route('/humidifier', methods=['GET'])
 def humidifier():
-    """Warehouse humidifier power/mode for the homepage (read-only; no control from this site)."""
+    """Warehouse humidifier power/mode and control settings for the homepage."""
     from functions.switchbot import SwitchBotError
     service = humidifier_service()
     if service is None:
@@ -51,10 +121,59 @@ def humidifier():
         status = service.status(force=request.args.get('refresh') == '1')
     except (SwitchBotError, OSError) as error:
         current_app.logger.warning('Humidifier status unavailable: %s', error)
-        return jsonify(error='Humidifier status is unavailable.'), 503
-    response = jsonify(status)
-    response.headers['Cache-Control'] = 'no-store'
-    return response
+        return no_store(jsonify(error='Humidifier status is unavailable.', control=humidifier_control())), 503
+    return no_store(jsonify(dict(status, control=humidifier_control())))
+
+
+@api_bp.route('/humidifier/power', methods=['POST'])
+def humidifier_power():
+    """Password-protected on / off from the homepage. Pauses automatic control for
+    HUMIDIFIER_MANUAL_HOLD_MINUTES; action 'auto' ends that pause at once."""
+    from functions.switchbot import SwitchBotError, keep_on_options, turn_on
+    error = password_error()
+    if error:
+        return error
+    action = (request.get_json(silent=True) or {}).get('action')
+    if action not in ('on', 'off', 'auto'):
+        return jsonify(error='Action must be on, off or auto.'), 400
+    state, who = humidifier_state(), request.remote_addr or '?'
+    if action == 'auto':
+        state.clear_hold()
+        current_app.logger.warning('Humidifier control: automatic control resumed from %s', who)
+        return no_store(jsonify(control=humidifier_control()))
+    service = humidifier_service()
+    if service is None:
+        return jsonify(error='SwitchBot is not configured.'), 503
+    options = keep_on_options(current_app.config)
+    try:
+        if action == 'on':
+            turn_on(service, options['target'])
+        else:
+            service.command('off')
+    except ValueError as problem:  # another command was sent a few seconds ago
+        return jsonify(error=str(problem)), 429
+    except (SwitchBotError, OSError) as problem:
+        current_app.logger.warning('Humidifier control: %s failed: %s', action, problem)
+        return jsonify(error='SwitchBot did not accept the command. Try again.'), 503
+    state.hold(action, options['hold_minutes'])
+    current_app.logger.warning('Humidifier control: turned %s from %s; automatic control paused until %s',
+                               action.upper(), who, state.hold_until.isoformat())
+    return no_store(jsonify(control=humidifier_control()))
+
+
+@api_bp.route('/humidifier/weekend-mode', methods=['POST'])
+def humidifier_weekend_mode():
+    """Password-protected weekend mode switch (saved; the next 5-minute check applies it)."""
+    error = password_error()
+    if error:
+        return error
+    enabled = (request.get_json(silent=True) or {}).get('enabled')
+    if not isinstance(enabled, bool):
+        return jsonify(error='enabled must be true or false.'), 400
+    humidifier_state().set_weekend_mode(enabled)
+    current_app.logger.warning('Humidifier control: weekend mode turned %s from %s',
+                               'ON' if enabled else 'OFF', request.remote_addr or '?')
+    return no_store(jsonify(control=humidifier_control()))
 
 
 SHEET_FIELDS = ('entry_date', 'invoice_number', 'box_number', 'pod_number', 'part_number', 'quantity')

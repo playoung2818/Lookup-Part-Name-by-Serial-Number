@@ -6,6 +6,8 @@ from datetime import timedelta
 from dotenv import load_dotenv
 from sqlalchemy.engine import make_url
 
+from functions.share_paths import parse_mounts
+
 # Load local settings for both `python app.py` and Flask/WSGI imports.
 # Deployment environment variables take precedence over the local file.
 load_dotenv(Path(__file__).resolve().with_name('.env'), override=False)
@@ -49,8 +51,20 @@ class Config:
     SWITCHBOT_HUMIDIFIER_ID = os.getenv('SWITCHBOT_HUMIDIFIER_ID', '').strip()  # blank = first Evaporative Humidifier
     # Humidifier target shown on the homepage: a fixed label (the SwitchBot API does not report it).
     HUMIDIFIER_TARGET = os.getenv('HUMIDIFIER_TARGET', '').strip()
+    # Keep-on and backup days (functions/switchbot.py KeepOn). On backup days the always-on
+    # backup humidifier runs; the SwitchBot is OFF and turns ON only below ..._ON_BELOW.
+    HUMIDIFIER_KEEP_ON = os.getenv('HUMIDIFIER_KEEP_ON', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+    HUMIDIFIER_BACKUP_DAYS = os.getenv('HUMIDIFIER_BACKUP_DAYS', 'sat,sun')  # 'none' = every day is a keep-on day
+    HUMIDIFIER_BACKUP_ON_BELOW = int(os.getenv('HUMIDIFIER_BACKUP_ON_BELOW', '42'))  # % RH
+    HUMIDIFIER_BACKUP_OFF_AT = os.getenv('HUMIDIFIER_BACKUP_OFF_AT', '').strip()  # % RH; blank = HUMIDIFIER_TARGET
+    # Homepage humidifier controls (on/off, weekend mode). Blank password = controls disabled.
+    HUMIDIFIER_CONTROL_PASSWORD = os.getenv('HUMIDIFIER_CONTROL_PASSWORD', '')
+    HUMIDIFIER_MANUAL_HOLD_MINUTES = os.getenv('HUMIDIFIER_MANUAL_HOLD_MINUTES', '60')  # manual on/off pauses automation
     SWITCHBOT_POLL_SECONDS = int(os.getenv('SWITCHBOT_POLL_SECONDS', '300'))
     CLIMATE_OK_MIN = float(os.getenv('CLIMATE_OK_MIN', '40'))  # % RH, inclusive
     CLIMATE_OK_MAX = float(os.getenv('CLIMATE_OK_MAX', '80'))
     REQUIRED_SHARES = [share for share in os.getenv('RECEIVING_REQUIRED_SHARES', r'\\quickbook2024\d').split(';') if share]
+    # UNC prefix -> local mount point (Linux cannot open \\server\share paths directly).
+    SHARE_MOUNTS = parse_mounts(os.getenv(
+        'RECEIVING_SHARE_MOUNTS', '' if os.name == 'nt' else r'\\quickbook2024\d=' + str(Path.home() / 'quickbook_d')))
 

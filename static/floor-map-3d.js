@@ -154,8 +154,9 @@
     svg.toggleAttribute('hidden',mode==='original');document.getElementById('original').hidden=mode!=='original';
     document.getElementById('hint').hidden=mode==='original';
     rotation.disabled=tilt.disabled=mode!=='3d';
-    [zoomInput, document.getElementById('zoom-in'), document.getElementById('zoom-out')].forEach(control=>{control.disabled=mode==='original';});
-    document.getElementById('hint').textContent='Drag to move · Scroll to zoom · Select a zone to inspect';
+    [zoomInput, document.getElementById('zoom-in'), document.getElementById('zoom-out'), boxButton].forEach(control=>{control.disabled=mode==='original';});
+    if(mode==='original')setBoxMode(false);
+    document.getElementById('hint').textContent=HINT;
     render();
   }));
   [rotation,tilt,labels].forEach(input=>input.addEventListener('input',render));
@@ -170,12 +171,45 @@
   },{passive:false});
   document.getElementById('reset').addEventListener('click',()=>{rotation.value=-12;tilt.value=38;panX=panY=0;setZoom(1);document.querySelector('[data-view="3d"]').click();});
   let drag=null, dragged=false;
+  // Zoom to area (same idea as the humidity chart): Shift+drag, or drag while "Zoom to area" is on,
+  // draws a box and zooms so the box fills the map. Double-click the map to zoom back out.
+  const HINT='Drag to move · Scroll or Shift+drag a box to zoom · Double-click to zoom out · Select a zone to inspect';
+  const boxButton=document.getElementById('box-zoom');
+  let boxMode=false, box=null;
+  function setBoxMode(on){
+    boxMode=on; boxButton.classList.toggle('active',on); boxButton.setAttribute('aria-pressed',String(on));
+    svg.classList.toggle('box-zooming',on);
+  }
+  function zoomToBox(a,b){
+    const w=Math.abs(b.x-a.x), h=Math.abs(b.y-a.y);
+    if(!view||w<view.w/100||h<view.h/100)return false;           // too small: treat as a click
+    panX+=(a.x+b.x)/2-(view.x+view.w/2); panY+=(a.y+b.y)/2-(view.y+view.h/2);
+    setZoom(zoom*Math.min(view.w/w,view.h/h));
+    return true;
+  }
+  boxButton.addEventListener('click',()=>setBoxMode(!boxMode));
+  svg.addEventListener('dblclick',e=>{
+    if(mode==='original')return;
+    e.preventDefault(); panX=panY=0; setZoom(1);
+  });
   svg.addEventListener('pointerdown',e=>{
     if(mode==='original'||e.button!==0)return;
-    drag={x:e.clientX,y:e.clientY,point:mapPoint(e)};
     dragged=false;
+    if(boxMode||e.shiftKey){
+      const start=mapPoint(e); if(!start)return;
+      box={start,rect:el('rect',{class:'zoom-box',x:start.x,y:start.y,width:0,height:0})};
+      return;
+    }
+    drag={x:e.clientX,y:e.clientY,point:mapPoint(e)};
   });
   window.addEventListener('pointermove',e=>{
+    if(box){
+      const p=mapPoint(e); if(!p)return;
+      dragged=true;
+      box.rect.setAttribute('x',Math.min(p.x,box.start.x)); box.rect.setAttribute('y',Math.min(p.y,box.start.y));
+      box.rect.setAttribute('width',Math.abs(p.x-box.start.x)); box.rect.setAttribute('height',Math.abs(p.y-box.start.y));
+      return;
+    }
     if(!drag)return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(Math.abs(dx)+Math.abs(dy)<5&&!dragged)return;
@@ -184,8 +218,14 @@
     if(point&&drag.point){panX+=drag.point.x-point.x;panY+=drag.point.y-point.y;}
     render();
   });
-  window.addEventListener('pointerup',()=>{drag=null;});
-  window.addEventListener('pointercancel',()=>{drag=null;});
+  window.addEventListener('pointerup',e=>{
+    drag=null;
+    if(!box)return;
+    const {start,rect}=box, end=mapPoint(e); box=null;
+    if(!(end&&zoomToBox(start,end))){rect.remove();dragged=false;}
+  });
+  window.addEventListener('pointercancel',()=>{drag=null;if(box){box.rect.remove();box=null;}});
+  window.addEventListener('keydown',e=>{if(e.key==='Escape'&&boxMode)setBoxMode(false);});
   svg.addEventListener('keydown',e=>{
     if(mode!=='original'&&['+','=','-','0'].includes(e.key)){
       e.preventDefault();

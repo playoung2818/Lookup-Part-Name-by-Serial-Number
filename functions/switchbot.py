@@ -10,7 +10,9 @@ import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
+import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -85,8 +87,8 @@ def readings_table(engine):
     return Table('climate_readings', MetaData(), autoload_with=engine)
 
 
-def record_once(engine, token, secret, device, session=requests, now=None):
-    reading = read_hub2(device['id'], token, secret, session)
+def record_once(engine, token, secret, device, session=requests, now=None, reading=None):
+    reading = reading or read_hub2(device['id'], token, secret, session)
     row = dict(reading, device_id=device['id'], device_name=device['name'],
                recorded_at=now or datetime.now(timezone.utc).replace(microsecond=0))
     with engine.begin() as connection:
@@ -98,15 +100,40 @@ def as_utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
-def chart_data(engine, range_key='24h', now=None, ok_range=(40, 80)):
-    """Latest reading plus points for the chart; 7d/30d are averaged into buckets."""
-    span, bucket = RANGES.get(range_key, RANGES['24h'])
+MIN_ZOOM = timedelta(minutes=30)
+
+
+def bucket_for(span):
+    """Averaging bucket (seconds) for a window: raw up to 36 h, 30 min up to 10 days, else 3 h."""
+    return None if span <= timedelta(hours=36) else 1800 if span <= timedelta(days=10) else 3 * 3600
+
+
+def zoom_window(start, end, now):
+    """Clamp a zoom window to the last 30 days and at least MIN_ZOOM long."""
+    start, end = as_utc(start), min(as_utc(end), now)
+    start = max(start, now - RANGES['30d'][0])
+    if end - start < MIN_ZOOM:
+        start = end - MIN_ZOOM
+    return start, end
+
+
+def chart_data(engine, range_key='24h', now=None, ok_range=(40, 80), start=None, end=None):
+    """Latest reading plus points for the chart; 7d/30d are averaged into buckets.
+
+    With start and end (a zoomed-in window) the points cover that window, at a
+    resolution chosen from its length."""
     now = now or datetime.now(timezone.utc)
+    if start is not None and end is not None:
+        start, end = zoom_window(start, end, now)
+        bucket = bucket_for(end - start)
+    else:
+        span, bucket = RANGES.get(range_key, RANGES['24h'])
+        start, end = now - span, now
     table = readings_table(engine)
     with engine.connect() as connection:
         latest = connection.execute(select(table).order_by(table.c.recorded_at.desc()).limit(1)).mappings().first()
         rows = connection.execute(select(table.c.recorded_at, table.c.humidity, table.c.temperature)
-                                  .where(table.c.recorded_at > now - span)
+                                  .where(table.c.recorded_at > start, table.c.recorded_at <= end)
                                   .order_by(table.c.recorded_at)).all()
     points = [(as_utc(at), humidity, temperature) for at, humidity, temperature in rows]
     if bucket:
@@ -121,6 +148,7 @@ def chart_data(engine, range_key='24h', now=None, ok_range=(40, 80)):
                   for key, values in sorted(groups.items())]
     low, high = ok_range
     result = {'range': range_key if range_key in RANGES else '24h', 'ok_range': [low, high],
+              'start': start.isoformat(), 'end': end.isoformat(), 'bucket_seconds': bucket,
               'points': [{'t': at.isoformat(), 'humidity': h, 'temperature': t} for at, h, t in points],
               'latest': None}
     if latest:
@@ -206,28 +234,171 @@ class Humidifier:
         return body
 
 
-class KeepOn:
-    """Keep the humidifier running: if it is OFF, turn it back on in Target-humidity mode.
+WEEKDAY_NAMES = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 
-    Runs with every Hub 2 reading (every 5 minutes). Leaves it alone while it is drying its
-    filter. Every restart is logged. Pause with HUMIDIFIER_KEEP_ON=0 in .env.
+
+def parse_days(value, default=(5, 6)):
+    """'sat,sun' -> (5, 6) (Monday = 0). Blank or invalid -> default; 'none' -> ()."""
+    text = str(value or '').strip().lower()
+    if not text:
+        return default
+    if text == 'none':
+        return ()
+    names = [part.strip()[:3] for part in text.split(',') if part.strip()]
+    if not names or any(name not in WEEKDAY_NAMES for name in names):
+        return default
+    return tuple(sorted({WEEKDAY_NAMES.index(name) for name in names}))
+
+
+def turn_on(humidifier, target=None):
+    """Power on, then Target-humidity mode at `target` (the last mode may be Drying)."""
+    humidifier.command('on')
+    if target is not None:
+        time.sleep(humidifier.min_command_gap + 0.5)  # one command per few seconds
+        humidifier.command('mode', 5, target)
+
+
+def keep_on_options(config):
+    """Humidifier rules from the app configuration (.env). Shared by KeepOn and the homepage."""
+    days = parse_days(config.get('HUMIDIFIER_BACKUP_DAYS', 'sat,sun'))
+    target = parse_target(config.get('HUMIDIFIER_TARGET'))
+    on_below = parse_target(config.get('HUMIDIFIER_BACKUP_ON_BELOW', 42)) or 42
+    off_at = parse_target(config.get('HUMIDIFIER_BACKUP_OFF_AT'))
+    off_at = max(off_at if off_at is not None else target if target is not None else 45, on_below + 1)
+    try:
+        hold_minutes = max(5, min(24 * 60, int(config.get('HUMIDIFIER_MANUAL_HOLD_MINUTES', 60))))
+    except (TypeError, ValueError):
+        hold_minutes = 60
+    # 'none' turns weekend mode off by default; the homepage switch then uses Saturday and Sunday.
+    return {'backup_days': days or (5, 6), 'weekend_mode_default': bool(days), 'target': target,
+            'on_below': on_below, 'off_at': off_at, 'hold_minutes': hold_minutes}
+
+
+class ControlState:
+    """Choices made on the homepage: weekend mode on/off and a manual on/off that pauses
+    automatic control until `hold_until`. Saved in a small JSON file so a restart keeps them."""
+
+    def __init__(self, path=None, weekend_mode=True, clock=None):
+        self.path, self.clock = path, clock or (lambda: datetime.now(timezone.utc))
+        self.weekend_mode, self.hold_action, self.hold_until = weekend_mode, None, None
+        self._lock = threading.Lock()
+        self._load()
+
+    def _load(self):
+        if not self.path or not os.path.exists(self.path):
+            return
+        try:
+            with open(self.path, encoding='utf-8') as handle:
+                saved = json.load(handle)
+            if isinstance(saved.get('weekend_mode'), bool):
+                self.weekend_mode = saved['weekend_mode']
+            if saved.get('hold_action') in ('on', 'off') and saved.get('hold_until'):
+                self.hold_action = saved['hold_action']
+                self.hold_until = as_utc(datetime.fromisoformat(saved['hold_until']))
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            log.warning('Humidifier control file not read (%s); using defaults.', error)
+
+    def _save(self):
+        if not self.path:
+            return
+        data = {'weekend_mode': self.weekend_mode, 'hold_action': self.hold_action,
+                'hold_until': self.hold_until.isoformat() if self.hold_until else None}
+        os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
+        temporary = self.path + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as handle:
+            json.dump(data, handle)
+        os.replace(temporary, self.path)
+
+    def set_weekend_mode(self, enabled):
+        with self._lock:
+            self.weekend_mode = bool(enabled)
+            self._save()
+
+    def hold(self, action, minutes):
+        with self._lock:
+            self.hold_action = action
+            self.hold_until = self.clock().replace(microsecond=0) + timedelta(minutes=minutes)
+            self._save()
+
+    def clear_hold(self):
+        with self._lock:
+            self.hold_action = self.hold_until = None
+            self._save()
+
+    def held(self):
+        """'on' or 'off' while a manual choice pauses automatic control, else None."""
+        if self.hold_until is not None and self.clock() >= self.hold_until:
+            self.clear_hold()
+        return self.hold_action
+
+    def snapshot(self):
+        action = self.held()
+        return {'weekend_mode': self.weekend_mode,
+                'hold': {'action': action, 'until': self.hold_until.isoformat()} if action else None}
+
+
+class KeepOn:
+    """Run the humidifier from every Hub 2 reading (every 5 minutes).
+
+    Weekdays: if it is OFF, turn it back on in Target-humidity mode.
+    Backup days (default Saturday and Sunday): the always-on backup humidifier does the work.
+    The SwitchBot stays OFF and only runs as a top-up: ON when the room is below `on_below`
+    (42 %), OFF again at `off_at` (default: the target) or above. With no Hub 2 reading it
+    changes nothing on backup days.
+
+    `state` (a ControlState from the homepage) can turn weekend mode off, and a manual on/off
+    there pauses these rules until its hold ends. A manual OFF ends early if the room drops
+    below `on_below`.
+
+    Leaves it alone while it is drying its filter. Every change is logged.
+    Pause with HUMIDIFIER_KEEP_ON=0 in .env.
     """
 
-    def __init__(self, humidifier, target=None):
-        self.humidifier, self.target = humidifier, target
+    def __init__(self, humidifier, target=None, backup_days=(5, 6), on_below=42, off_at=None, clock=datetime.now,
+                 state=None):
+        self.humidifier, self.target, self.backup_days, self.clock = humidifier, target, tuple(backup_days), clock
+        self.on_below, self.state = on_below, state
+        self.off_at = max(off_at if off_at is not None else target if target is not None else 45, on_below + 1)
 
-    def check(self):
-        status = self.humidifier.status(force=True)
-        if status['power'] != 'off' or status['drying']:
-            return None
-        self.humidifier.command('on')
+    def is_backup_day(self):
+        if self.state is not None and not self.state.weekend_mode:
+            return False
+        return self.clock().weekday() in self.backup_days  # local time of the server
+
+    def _turn_on(self, status, reason):
+        turn_on(self.humidifier, self.target)
         action = 'turned it ON'
         if self.target is not None:
-            time.sleep(self.humidifier.min_command_gap + 0.5)  # one command per few seconds
-            self.humidifier.command('mode', 5, self.target)
             action += f' in Target humidity mode at {self.target} %'
-        log.warning('Keep-on: humidifier was OFF (last mode: %s); %s', status['mode_name'], action)
+        log.warning('%s (last mode: %s); %s', reason, status['mode_name'], action)
         return action
+
+    def check(self, humidity=None):
+        """`humidity` is the Hub 2 reading just taken (None if the reading failed)."""
+        held = self.state.held() if self.state is not None else None
+        if held == 'off' and humidity is not None and humidity < self.on_below:
+            self.state.clear_hold()
+            log.warning('Manual OFF ended early: room at %s %% (below %s %%); automatic control is back',
+                        humidity, self.on_below)
+        elif held:
+            return None
+        status = self.humidifier.status(force=True)
+        if status['drying']:
+            return None
+        if not self.is_backup_day():
+            if status['power'] != 'off':
+                return None
+            return self._turn_on(status, 'Keep-on: humidifier was OFF')
+        if humidity is None:
+            return None
+        if status['power'] == 'off' and humidity < self.on_below:
+            return self._turn_on(status, f'Backup day: room at {humidity} % (below {self.on_below} %)')
+        if status['power'] == 'on' and humidity >= self.off_at:
+            self.humidifier.command('off')
+            log.warning('Backup day: room at %s %% (%s %% or more); turned the humidifier OFF, '
+                        'the backup humidifier carries the room', humidity, self.off_at)
+            return 'turned it OFF'
+        return None
 
 
 def parse_target(value):
@@ -253,10 +424,13 @@ class Recorder:
 
     def tick(self):
         with self._lock:  # the timer and the Refresh button never read at the same time
+            humidity = None
             try:
                 if self.device is None:
                     self.device = find_hub2(self.token, self.secret, self.device_id)
-                record_once(self.engine, self.token, self.secret, self.device)
+                reading = read_hub2(self.device['id'], self.token, self.secret)
+                humidity = reading['humidity']  # the humidifier check uses it even if saving fails
+                record_once(self.engine, self.token, self.secret, self.device, reading=reading)
                 self._last_reading = time.monotonic()
                 recorded = True
             except Exception as error:  # network, SwitchBot or database problem: try again next interval
@@ -264,7 +438,7 @@ class Recorder:
                 recorded = False
             if self.keeper is not None:
                 try:
-                    self.keeper.check()
+                    self.keeper.check(humidity)
                 except Exception as error:
                     log.warning('Keep-on check failed: %s', error)
             return recorded

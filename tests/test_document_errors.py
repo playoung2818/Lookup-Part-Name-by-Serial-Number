@@ -40,7 +40,24 @@ class DocumentErrorTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertIn(b'no PDF document record #3385', response.data)
 
+    def test_unc_path_served_from_mount(self):
+        folder = Path(self.temp.name) / 'Drive D' / 'QuickBooks'
+        folder.mkdir(parents=True)
+        (folder / 'WO-9.pdf').write_bytes(b'%PDF-1.4 mounted')
+        self.app.config['SHARE_MOUNTS'] = {r'\\quickbook2024\d': self.temp.name}
+        response = self.get(r'\\QuickBook2024\d\Drive D\QuickBooks\WO-9.pdf')
+        self.assertEqual((response.status_code, response.data), (200, b'%PDF-1.4 mounted'))
+        response.close()
+
+    def test_unmounted_share_is_503(self):
+        self.app.config['SHARE_MOUNTS'] = {r'\\quickbook2024\d': str(Path(self.temp.name) / 'mnt')}
+        with self.assertLogs(self.app.logger, 'WARNING'):
+            response = self.get(r'\\quickbook2024\d\Drive D\WO-9.pdf')
+        self.assertEqual(response.status_code, 503)
+        self.assertIn(rb'\\quickbook2024\d (not mounted at', response.data)
+
     def test_unreachable_share_is_503_with_reason_and_logged(self):
+        self.app.config['SHARE_MOUNTS'] = {}  # Windows behaviour: UNC path opened directly
         path = r'\\quickbook2024\d\Drive D\QuickBooks\WO-20261703.pdf'
         denied = OSError(errno.EACCES, 'Access is denied')
         denied.winerror = 5

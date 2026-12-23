@@ -10,6 +10,7 @@ import socket
 import sys
 from dateutil.parser import parse
 from config import Config
+from functions.share_paths import to_local
 
 
 from models.models import db, ReceivingLog
@@ -58,7 +59,9 @@ def create_app(test_config=None):
     @app.get('/health')
     def health():
         """Can THIS process open the file shares? (Shown by scripts/restart_app.ps1.)"""
-        shares = {share: share_reachable(share) for share in app.config.get('REQUIRED_SHARES', [])}
+        mounts = app.config.get('SHARE_MOUNTS') or {}
+        shares = {share: share_reachable(to_local(share, mounts), mounts)
+                  for share in app.config.get('REQUIRED_SHARES', [])}
         response = jsonify(ok=all(shares.values()), pid=os.getpid(), shares=shares)
         response.headers['Cache-Control'] = 'no-store'
         return response
@@ -66,7 +69,9 @@ def create_app(test_config=None):
     return app
 
 
-def share_reachable(path):
+def share_reachable(path, mounts=None):
+    if mounts and path in mounts.values() and not os.path.ismount(path):
+        return False  # an empty unmounted directory is not the share
     try:
         os.listdir(path)
         return True
@@ -93,8 +98,9 @@ def serve(app, port=5000):
         logging.error(message)
         print(message, file=sys.stderr)
         sys.exit(1)
+    mounts = app.config.get('SHARE_MOUNTS') or {}
     for share in app.config.get('REQUIRED_SHARES', []):
-        if not share_reachable(share):
+        if not share_reachable(to_local(share, mounts), mounts):
             logging.warning('Cannot open %s from this Windows sign-in; work-order PDFs will fail. '
                             'Start it from the server desktop: double-click "Restart Receiving App.cmd".', share)
     start_climate_recorder(app)
@@ -109,7 +115,8 @@ def start_climate_recorder(app):
         logging.info('SwitchBot token/secret not set; Hub 2 humidity is not recorded.')
         return None
     try:  # the humidity panel must never stop the app from starting
-        from functions.switchbot import Humidifier, KeepOn, Recorder, parse_target
+        from functions.switchbot import Humidifier, KeepOn, Recorder, keep_on_options
+        from routes.Api_Routes import humidifier_state
         with app.app_context():
             engine = db.engine
         keeper = None
@@ -117,8 +124,14 @@ def start_climate_recorder(app):
             # Same Humidifier object as /api/humidifier: shared cache and command rate limit.
             humidifier = app.extensions.setdefault('humidifier', Humidifier(
                 token, secret, app.config.get('SWITCHBOT_HUMIDIFIER_ID', '')))
-            keeper = KeepOn(humidifier, parse_target(app.config.get('HUMIDIFIER_TARGET')))
-            logging.info('Humidifier keep-on is enabled (target %s).', keeper.target)
+            options = keep_on_options(app.config)
+            # Same ControlState as the homepage switches (weekend mode, manual on/off).
+            state = humidifier_state(app)
+            keeper = KeepOn(humidifier, options['target'], backup_days=options['backup_days'],
+                            on_below=options['on_below'], off_at=options['off_at'], state=state)
+            logging.info('Humidifier keep-on is enabled (target %s). Weekend mode %s, days %s: ON below %s %%, '
+                         'OFF at %s %%.', keeper.target, 'on' if state.weekend_mode else 'off',
+                         keeper.backup_days, keeper.on_below, keeper.off_at)
         recorder = Recorder(engine, token, secret, app.config.get('SWITCHBOT_POLL_SECONDS', 300),
                             app.config.get('SWITCHBOT_DEVICE_ID', ''), keeper=keeper).start()
         app.extensions['climate_recorder'] = recorder  # used by the homepage Refresh button
