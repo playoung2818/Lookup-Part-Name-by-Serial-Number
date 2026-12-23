@@ -11,6 +11,7 @@ from models.models import db
 from functions.wo_lookup import find_work_orders
 from functions.so_status import find_so_status
 from routes.Index_Routes import _is_pl_pdf
+from functions.share_paths import mount_for, to_local
 
 
 work_orders_bp = Blueprint("work_orders", __name__, url_prefix="/work-orders")
@@ -122,12 +123,26 @@ SHARE_ERRORS = {5: "access is denied", 53: "the network path was not found",
 
 def share_root(path):
     """'\\\\server\\share\\a\\b.pdf' -> '\\\\server\\share'; None for local paths."""
-    drive = os.path.splitdrive(path)[0]
-    return drive if drive.startswith(("\\\\", "//")) else None
+    normalized = str(path).replace("/", "\\")
+    if not normalized.startswith("\\\\"):
+        return None  # parsed by hand: os.path.splitdrive ignores UNC paths on Linux
+    parts = normalized[2:].split("\\")
+    return "\\\\" + "\\".join(parts[:2]) if len(parts) >= 2 and all(parts[:2]) else None
 
 
 def unavailable_reason(path):
     """Why a file cannot be served: None, 'share', 'folder' or 'file', plus detail."""
+    mounts = current_app.config.get("SHARE_MOUNTS") or {}
+    unc, mount = mount_for(path, mounts)
+    if unc:
+        local = to_local(path, mounts)
+        if os.path.isfile(local):
+            return None, ""
+        if not os.path.ismount(mount):
+            return "share", f"not mounted at {mount} on the server"
+        if not os.path.isdir(os.path.dirname(local)):
+            return "folder", "folder not found"
+        return "file", "file not found in folder"
     if os.path.isfile(path):
         return None, ""
     root = share_root(path)
@@ -184,9 +199,10 @@ def document(kind, record_id):
         return document_error(404, "Document not found", f"There is no PDF document record #{record_id}.")
     if not path.lower().endswith(".pdf" if kind == "pdf" else ".docx"):
         abort(404)
-    if not os.path.isfile(path):
+    local = to_local(path, current_app.config.get("SHARE_MOUNTS") or {})
+    if not os.path.isfile(local):
         return unavailable_response(path, f"Document #{record_id}")
-    return send_file(path, as_attachment=(kind == "word"))
+    return send_file(local, as_attachment=(kind == "word"))
 
 
 @work_orders_bp.get("/outgoing-pdf")

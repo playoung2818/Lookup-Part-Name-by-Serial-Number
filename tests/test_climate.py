@@ -79,7 +79,8 @@ class SwitchBotTests(unittest.TestCase):
     def test_refresh_reads_now_but_at_most_once_a_minute(self):
         recorder = switchbot.Recorder(test_engine(), 't', 's', interval=300)
         recorder.device = {'id': 'HUB2AE', 'name': 'Hub 2 AE'}
-        with patch.object(switchbot, 'record_once') as record:
+        with patch.object(switchbot, 'record_once') as record, \
+             patch.object(switchbot, 'read_hub2', return_value={'humidity': 50, 'temperature': 22.0, 'light_level': 5}):
             self.assertTrue(recorder.refresh())
             self.assertFalse(recorder.refresh())          # second click within a minute: skipped
             self.assertEqual(record.call_count, 1)
@@ -125,6 +126,18 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(len(day['points']), 288)              # raw 5-minute points
         self.assertEqual(switchbot.chart_data(self.engine, 'bogus', now=NOW)['range'], '24h')
 
+    def test_zoom_window_uses_finer_resolution(self):
+        for minutes in range(0, 60 * 24 * 3, 5):              # three days of 5-minute readings
+            self.record(minutes, 60)
+        data = switchbot.chart_data(self.engine, '30d', now=NOW, start=NOW - timedelta(days=2, hours=2),
+                                    end=NOW - timedelta(days=2))
+        self.assertEqual(len(data['points']), 24)              # raw 5-minute points inside the 2-hour window
+        self.assertIsNone(data['bucket_seconds'])
+        week = switchbot.chart_data(self.engine, '30d', now=NOW, start=NOW - timedelta(days=5), end=NOW)
+        self.assertEqual(week['bucket_seconds'], 1800)
+        tiny = switchbot.chart_data(self.engine, '24h', now=NOW, start=NOW - timedelta(minutes=5), end=NOW)
+        self.assertEqual(tiny['start'], (NOW - timedelta(minutes=30)).isoformat())  # at least 30 minutes
+
     def test_empty_history(self):
         data = switchbot.chart_data(self.engine, '24h', now=NOW)
         self.assertEqual((data['latest'], data['points']), (None, []))
@@ -143,6 +156,15 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.assertEqual(chart.call_args.args[1], '7d')
         self.assertEqual(chart.call_args.kwargs['ok_range'], (40.0, 80.0))
+
+    def test_api_climate_zoom_window(self):
+        with patch('functions.switchbot.chart_data', return_value={'range': '24h', 'points': [], 'latest': None,
+                                                                  'ok_range': [40, 80]}) as chart:
+            response = self.client.get('/api/climate?start=2026-01-01T00:00:00Z&end=2026-01-01T06:00:00Z')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(chart.call_args.kwargs['end'] - chart.call_args.kwargs['start'], timedelta(hours=6))
+            self.assertEqual(self.client.get('/api/climate?start=bad&end=bad').status_code, 400)
+            self.assertEqual(self.client.get('/api/climate?start=2026-01-02T00:00:00Z&end=2026-01-01T00:00:00Z').status_code, 400)
 
     def test_refresh_parameter_triggers_a_reading(self):
         class Recorder:

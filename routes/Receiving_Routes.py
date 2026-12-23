@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template,
                    request, send_file, session, url_for)
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import BadRequest, InternalServerError, RequestEntityTooLarge
 from werkzeug.utils import secure_filename
@@ -160,6 +161,26 @@ def generate_incoming_form():
         return jsonify(error='Cannot generate the incoming form. Check database access and the Word template, then retry. No receiving records were changed.'), 503
 
 
+def load_pod_references():
+    """(POD -> Reference, source label) from public.pod_reference, or (None, None).
+
+    Filled by File_Watcher/update_pod_reference.py. First file per POD by folder and
+    name wins, like the old POD-Reference.xlsx VLOOKUP."""
+    try:
+        with db.engine.connect() as connection:
+            rows = connection.execute(text(
+                'SELECT DISTINCT ON (pod) pod, reference FROM public.pod_reference '
+                'ORDER BY pod, folder, file_name')).all()
+            refreshed = connection.execute(text('SELECT max(refreshed_at) FROM public.pod_reference')).scalar()
+    except SQLAlchemyError:
+        current_app.logger.warning('POD references unavailable from public.pod_reference', exc_info=True)
+        return None, None
+    if not rows:
+        return None, None
+    when = refreshed.strftime('%Y-%m-%d %H:%M') if refreshed else 'unknown time'
+    return {pod: reference for pod, reference in rows}, f'database table pod_reference (refreshed {when})'
+
+
 def save_upload(directory, name, extensions, required=True):
     upload = request.files.get(name)
     if not upload or not upload.filename:
@@ -192,11 +213,13 @@ def generate_shipment():
             receipt = save_upload(directory, 'receipt', ('.pdf',))
             packing = save_upload(directory, 'packing', ('.pdf',))
             serials = save_upload(directory, 'serials', ('.xlsx', '.xlsm'))
-            references = None
+            reference_path = None
+            references, source = load_pod_references()
             configured = current_app.config.get('RECEIVING_REFERENCE_PATH')
-            if configured and Path(configured).is_file():
-                references = Path(configured)
-            workbook = generate(receipt, packing, serials, reference_path=references)
+            if references is None and configured and Path(configured).is_file():
+                reference_path = Path(configured)  # legacy POD-Reference.xlsx fallback
+            workbook = generate(receipt, packing, serials, reference_path=reference_path,
+                                references=references, reference_source=source)
             output = BytesIO()
             workbook.save(output)
             workbook.close()

@@ -101,6 +101,28 @@ class ShipmentTests(unittest.TestCase):
     def test_reference_first_exact_match(self):
         self.assertEqual(read_references(self.references)['POD-1'], 'Customer A')
 
+    def test_database_references_take_precedence_over_workbook(self):
+        with patch('functions.receiving_shipment.parse_receipt', return_value=self.receipt), \
+             patch('functions.receiving_shipment.pdfplumber.open', return_value=pdf_mock(PACKING)):
+            book = generate(self.directory / 'receipt.pdf', self.directory / 'packing.pdf', self.serials,
+                            reference_path=self.references, references={'POD-1': 'From DB'},
+                            reference_source='database table pod_reference (refreshed 2026-12-22 12:00)')
+        rows = list(book['Receiving Log'].iter_rows(min_row=2, values_only=True))
+        self.assertEqual([r[7] for r in rows], ['From DB', 'From DB', ''])
+        exceptions = [row for row in book['Exceptions'].iter_rows(min_row=2, values_only=True)]
+        self.assertIn(('Missing Reference', 2, 'Cbl-Test', 'POD-2'), [tuple(r) for r in exceptions])
+        summary = {row[0]: row[1] for row in book['Read Me'].iter_rows(values_only=True)}
+        self.assertIn('database table pod_reference', summary['Reference'])
+
+    def test_no_reference_source_leaves_reference_blank_without_exceptions(self):
+        with patch('functions.receiving_shipment.parse_receipt', return_value=self.receipt), \
+             patch('functions.receiving_shipment.pdfplumber.open', return_value=pdf_mock(PACKING)):
+            book = generate(self.directory / 'receipt.pdf', self.directory / 'packing.pdf', self.serials)
+        rows = list(book['Receiving Log'].iter_rows(min_row=2, values_only=True))
+        self.assertEqual({r[7] for r in rows}, {''})
+        types = [row[0] for row in book['Exceptions'].iter_rows(min_row=2, values_only=True)]
+        self.assertNotIn('Missing Reference', types)
+
     def test_serial_invoice_and_duplicates_block_generation(self):
         with self.assertRaisesRegex(ValueError, 'invoice mismatch'):
             read_serials(self.serials, 'OTHER')
