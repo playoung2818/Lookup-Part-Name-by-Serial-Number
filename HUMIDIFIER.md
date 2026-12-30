@@ -5,6 +5,18 @@ The goal is to keep the room humidity at 40 % RH or more at all times. The room 
 - The SwitchBot Evaporative Humidifier. The app can read its status and turn it on and off through the SwitchBot API.
 - The backup humidifier. It has only a physical button, so the app cannot control it or read its status. A person turns it on for the weekend, and it runs until its tank is empty.
 
+## Equipment
+
+| Device | Model | Facts |
+|---|---|---|
+| Main humidifier | SwitchBot Evaporative Humidifier (API `deviceType` `Humidifier2`), [product page](https://us.switch-bot.com/products/switchbot-evaporative-humidifier?variant=47626371105001) | 4.5 L tank. Output by level: level 4 700 ml/h, level 3 500 ml/h, level 2 350 ml/h, level 1 200 ml/h. Rated area 20 to 30 m². Modes: Auto, Humidity (target), Sleep. The API does not report the water level. Filter life 240 hours. |
+| Backup humidifier | Honeywell HWM445B Top Fill Warm Mist Humidifier (HWM440 series), [owner's manual](https://www.honeywellpluggedin.com/wp-content/uploads/hwm445_series_om_a004078r0_r7_14feb20-1.pdf) | 1.5 gallon (5.7 L) tank, up to 24 hours. Boils water, so it makes warm steam. Physical buttons only. Power on always starts at high output and the highest of 5 humidistat levels. The center cloud button switches between high and low output. The "−" and "+" drop buttons set the humidistat level. The manual gives no % value for the 5 levels. Shuts off when empty (reset light). |
+| Sensor | SwitchBot Hub 2 | Humidity, temperature, and light level. Read every 5 minutes. |
+
+The SwitchBot tank lasts about 4.5 L / 700 ml/h = 6.4 hours at level 4 and up to 22.5 hours at level 1. In December 2026, the tank lasted about 12 to 15 hours in Target humidity mode, so the average output was about 300 to 375 ml/h.
+
+The SwitchBot Evaporative Humidifier is sold only with the 4.5 L tank. The Auto-refill version also has a 4.5 L tank. A SwitchBot S10 floor-cleaning robot refills it, and the S10 water station connects to the plumbing. There is no larger tank.
+
 The SwitchBot Hub 2 measures the room humidity. The app records one reading every 5 minutes in the `climate_readings` table.
 
 ## Why the change was necessary

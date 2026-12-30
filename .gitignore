@@ -23,3 +23,7 @@ venv/
 
 # Outgoing Form Map push logs (business data)
 instance/outgoing_map_pushes/
+
+# Runtime state written by the app
+instance/humidifier_control.json
+instance/receiving_last_invoice.json
